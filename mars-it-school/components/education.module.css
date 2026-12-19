@@ -1,0 +1,21 @@
+.links { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.meta { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); gap:12px; margin:0; }
+.meta dt { color:var(--muted); font-size:12px; }
+.meta dd { margin:4px 0 0; font-weight:680; overflow-wrap:anywhere; }
+.tabs { display:flex; flex-wrap:wrap; gap:6px; padding:8px; }
+.tabs a { padding:7px 10px; border-radius:8px; color:var(--muted); font-weight:650; }
+.tabs a[aria-current='page'] { background:var(--soft-green); color:var(--green-ink); }
+.curriculum { display:grid; gap:10px; padding:0 16px 14px; }
+.curriculum details { border:1px solid var(--line); border-radius:11px; padding:8px 11px; }
+.curriculum details > div { display:grid; gap:12px; margin-top:10px; }
+.curriculum summary { cursor:pointer; font-weight:680; overflow-wrap:anywhere; }
+.curriculum form fieldset,.attendanceForm fieldset { border:0; padding:0; margin:0; min-width:0; }
+.curriculum form fieldset { display:grid; gap:9px; }
+.curriculum .sub { color:var(--muted); font-size:12px; }
+.curriculum ul { margin:0; padding-left:18px; }
+.curriculum li + li { margin-top:5px; }
+.attendanceForm fieldset { display:flex; align-items:center; gap:6px; }
+.attendanceForm button[aria-pressed='true'] { background:var(--soft-green); color:var(--green-ink); }
+.attendanceForm button[value='ABSENT'][aria-pressed='true'] { background:var(--soft-danger); color:var(--danger); }
+.attendanceSummary { display:flex; flex-wrap:wrap; gap:6px; padding:0 16px 12px; }
+.target { scroll-margin-top:calc(var(--header-height) + 14px); }

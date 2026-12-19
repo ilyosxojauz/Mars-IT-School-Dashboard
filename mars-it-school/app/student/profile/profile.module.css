@@ -1,0 +1,73 @@
+﻿.profile { display: grid; gap: 16px; }
+.thumb { display: inline-block; flex-shrink: 0; border-radius: 31%; object-fit: cover; vertical-align: middle; }
+.hero, .panel { padding: clamp(15px, 2.5vw, 26px); overflow-wrap: anywhere; }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 16px; }
+.identity { display: flex; align-items: center; gap: clamp(12px, 2vw, 21px); min-width: 0; }
+.identity .thumb, .photo { width: clamp(67px, 9vw, 104px); height: clamp(67px, 9vw, 104px); }
+.photo { border-radius: 24%; flex-shrink: 0; object-fit: cover; background: var(--bg); }
+.identity h1 { font-size: clamp(23px, 4vw, 39px); font-weight: 780; letter-spacing: -.042em; line-height: 1.1; }
+.bio { margin-top: 7px; color: var(--muted); white-space: pre-wrap; }
+.muted, .panelHead p { color: var(--muted); font-size: 13px; }
+.stats { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 12px 0 0; border-top: 1px solid var(--line); }
+.stats div { background: var(--bg); border-radius: 11px; padding: 8px 11px; }
+.stats dt { color: var(--muted); font-size: 12px; }
+.stats dd { margin: 2px 0 0; font-size: clamp(16px, 3vw, 23px); font-weight: 760; }
+.secondary { padding: 8px 12px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink); font-weight: 700; font-size: 13px; }
+.secondary:hover { border-color: var(--blue); color: var(--blue); }
+.panel { display: grid; gap: 13px; min-width: 0; align-content: start; }
+.panelHead h2 { display: flex; align-items: center; gap: 8px; font-size: 17px; line-height: 1.3; font-weight: 760; }
+.panelHead h2 svg { color: var(--blue); }
+.panelHead p { margin-top: 5px; }
+.columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 15px; align-items: start; }
+.studio { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.06fr); align-items: center; gap: clamp(12px, 3vw, 28px); }
+.viewer { display: grid; gap: 7px; max-width: 420px; width: 100%; margin-inline: auto; }
+.stage { position: relative; display: grid; place-items: center; height: clamp(200px, 28vw, 345px); overflow: hidden; border-radius: 15px; background: #162544; }
+.stage canvas { display: block; width: 100%; height: 100%; object-fit: contain; touch-action: pan-y; cursor: grab; }
+.stage canvas:active { cursor: grabbing; }
+.rotate { display: flex; gap: 8px; align-items: center; color: var(--muted); }
+.rotate button { display: grid; place-items: center; flex: 0 0 35px; height: 34px; border-radius: 9px; border: 1px solid var(--line); }
+.rotate input { min-width: 0; flex: 1; accent-color: var(--blue); }
+.options, .editForms { display: grid; gap: 11px; }
+.options { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.options label { display: grid; gap: 4px; font-size: 13px; font-weight: 660; min-width: 0; }
+.options select, .options textarea, .options input { width: 100%; min-width: 0; padding: 8px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.options > button, .options > p, .editForms .options label { grid-column: 1 / -1; justify-self: start; }
+.options > button { margin: 0; }
+.editForms { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.editForms .options { grid-template-columns: minmax(0, 1fr); padding: 10px; border: 1px solid var(--line); border-radius: 11px; }
+.editForms .options label { width: 100%; }
+.feedback { color: var(--green-ink); font-size: 13px; }
+.feedback[data-error='true'] { color: var(--danger); }
+.rows, .timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rows li { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; border-top: 1px solid var(--line); padding: 7px 0 0; }
+.rows li strong { font-weight: 730; }
+.rows li small, .rows li div span, .rows li a span { color: var(--muted); font-size: 12px; display: block; }
+.rows a:hover { color: var(--blue); }
+.achievements { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.medalCard { display: grid; gap: 7px; border: 1px solid var(--line); border-radius: 12px; padding: 9px; }
+.medalCard > div { display: flex; align-items: center; gap: 7px; }
+.medalCard h3 { font-size: 14px; font-weight: 730; }
+.medalCard p, .timeline p, .timeline time { font-size: 12px; color: var(--muted); }
+.medal { display: grid; place-items: center; width: 35px; height: 35px; flex-shrink: 0; border-radius: 50%; color: var(--muted); background: var(--bg); border: 1px solid var(--line); }
+.medalCard[data-tier='1'] .medal { color: #815025; background: #f5dcc8; border-color: #d2a989; }
+.medalCard[data-tier='2'] .medal { color: #415976; background: #e5edf7; border-color: #b3c5dd; }
+.medalCard[data-tier='3'] .medal { color: #806012; background: #fff0bc; border-color: #dec370; }
+.medalCard progress { width: 100%; height: 7px; accent-color: var(--blue); }
+.timeline li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 7px; align-items: center; padding-top: 7px; border-top: 1px solid var(--line); }
+.timeline strong { font-size: 13px; }
+.timelineIcon { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; color: var(--blue); background: var(--soft-blue); }
+.rankedName { display: inline-flex; gap: 7px; align-items: center; }
+.password :global(.field) input { background: var(--bg); color: var(--ink); border-color: var(--line); }
+.password :global(.primary-button) { background: var(--yellow); border-color: var(--yellow); color: #172440; }
+@media (max-width: 710px) {
+  .columns, .studio { grid-template-columns: minmax(0, 1fr); }
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  .hero > a { justify-self: start; }
+  .stage { height: 290px; }
+  .achievements { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 420px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .editForms { grid-template-columns: minmax(0, 1fr); }
+  .timeline time { grid-column: 2; }
+}
