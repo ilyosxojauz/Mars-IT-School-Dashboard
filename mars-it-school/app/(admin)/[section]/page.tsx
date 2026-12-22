@@ -23,7 +23,7 @@ export default async function Page({params,searchParams}:{
   if(isPeople(section))return typeof query.profile==='string'
     ? <PeopleProfile section={section} id={query.profile} query={query}/>
     : <PeopleList section={section} query={query}/>;
-  if(section==='analytics')return <Overview analytics/>;
+  if(section==='analytics')return <Overview analytics month={query.month}/>;
   if(section==='attendance')return <AdminAttendance group={query.group} date={query.date}/>;
   if(section==='settings')return <>
     <div className="page-heading"><div><h1>Sozlamalar</h1><p>O‘quv markazi va administrator akkaunti.</p></div></div>

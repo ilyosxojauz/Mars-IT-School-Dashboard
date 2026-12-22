@@ -9,6 +9,34 @@ export interface Connection {
   run(sql: string, ...values: Value[]): Promise<number>;
 }
 const globalDb = globalThis as typeof globalThis & { marsPrisma?:PrismaClient };
+
+class SerialTransactionAdapter extends PrismaPg {
+  async connect() {
+    const adapter = await super.connect();
+    const startTransaction = adapter.startTransaction.bind(adapter);
+    adapter.startTransaction = async (isolationLevel) => {
+      const transaction = await startTransaction(isolationLevel);
+      // Prisma can fetch sibling relations concurrently on one PostgreSQL client.
+      let pending: Promise<unknown> = Promise.resolve();
+      function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+        const result = pending.then(operation);
+        pending = result.catch(() => {});
+        return result;
+      }
+      const queryRaw = transaction.queryRaw.bind(transaction);
+      const executeRaw = transaction.executeRaw.bind(transaction);
+      const commit = transaction.commit.bind(transaction);
+      const rollback = transaction.rollback.bind(transaction);
+      transaction.queryRaw = query => enqueue(() => queryRaw(query));
+      transaction.executeRaw = query => enqueue(() => executeRaw(query));
+      transaction.commit = () => enqueue(commit);
+      transaction.rollback = () => enqueue(rollback);
+      return transaction;
+    };
+    return adapter;
+  }
+}
+
 export function getPrisma() {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error('DATABASE_URL is required.');
@@ -17,7 +45,7 @@ export function getPrisma() {
   // Reuse the process-wide client after checking the delegates required by this app.
   if (cached?.session && cached.user && cached.lessonCoin && cached.homeworkSubmission && cached.studentLessonProgress && cached.courseBlock && cached.homeworkAttempt && cached.dailyPracticeDay && cached.studentProfile && cached.typingRun && cached.battleRoom && cached.playRun && cached.algoSolve && cached.branch && cached.hackContest && cached.directMessage && cached.notification) return cached;
 
-  const client=new PrismaClient({adapter:new PrismaPg({connectionString})});
+  const client=new PrismaClient({adapter:new SerialTransactionAdapter({connectionString})});
   if (!client.session || !client.user || !client.gameContent) throw new Error('Prisma Client is out of date. Run prisma generate and restart Next.js.');
   globalDb.marsPrisma=client;
   return client;

@@ -185,7 +185,7 @@ async function Play({query}:{query:GameQuery}){
       {group?<><div className={people.detail}><Link className={admin.tableLink} href={personHref('groups',group.id)}>{group.name}</Link>
         <p>{group.schedule} · {enrollments} nafar faol a’zo · Asia/Tashkent</p></div>
       {spans.length?<EducationTable headers={['Boshlanish','Tugash','Pauza sababi']}>{spans.map((span,i)=><tr key={i}>
-        <td>{fullDate.format(span.start)}</td><td>{fullDate.format(span.until)}</td><td>{group.name} guruhining jadvaldagi darsi</td>
+        <td>{fullDate.format(span.start)}</td><td>{fullDate.format(span.until)}</td><td>{group.name+' guruhining jadvaldagi darsi'}</td>
       </tr>)}</EducationTable>:<p className="empty">Tanlangan kunda jadval bo‘yicha cheklov yo‘q.</p>}</>:
         <p className="empty">Pauza vaqtini ko‘rish uchun guruh va sanani tanlang.</p>}
       <div className={people.detail}><p className={styles.help}>Guruh a’zosi yoki raqib darsda bo‘lsa, hordiq o‘yini saqlanadi va pauzaga tushadi. Ustoz boshlagan viktorina davom etadi. Hordiq o‘yinlari uchun Coin berilmaydi.</p></div>

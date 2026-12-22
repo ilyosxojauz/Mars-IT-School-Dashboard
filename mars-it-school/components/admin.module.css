@@ -5,7 +5,7 @@
 }
 .header { gap: 12px; }
 .content { padding-block: 27px 46px; }
-.stack { display: grid; gap: 18px; }
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .stack > :global(.page-heading) { margin: 0; }
 .group[data-current='true'] { background: var(--soft-green); color: var(--green-ink); }
 .group[aria-expanded='true'] .chevron { transform: rotate(180deg); }

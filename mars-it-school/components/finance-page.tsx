@@ -166,8 +166,9 @@ async function Invoices({view,f,pageUrl,date}:{view:'invoices'|'debt';f:Filters;
   </>;
 }
 async function Payments({f,pageUrl}:{f:Filters;pageUrl:(p:number)=>string}){
-  const {rows,count,page}=await listFinancePayments(f);
-  return <section className="panel"><div className="panel-header"><h2>To‘lovlar tarixi</h2><span>{count} ta to‘lov</span></div>
+  const {rows,count,page,total}=await listFinancePayments(f);
+  return <section className="panel"><div className="panel-header"><div><h2>To‘lovlar tarixi</h2><span>{count} ta to‘lov</span></div>
+    <span className="date-chip">Jami <strong data-finance-total={total}>{uzMoney(BigInt(total))}</strong></span></div>
     {rows.length?<EducationTable headers={['Sana','O‘quvchi','Kurs','Guruh','Davr','Summa','Usul','Holat']}>
       {rows.map(row=><tr key={row.id} data-payment={row.id}>
         <td><Link className={admin.tableLink} href={invoiceHref(row.invoiceId,row.id)}>{row.paidAt}</Link></td>

@@ -96,13 +96,14 @@ export async function listFinancePayments(f:Filters){
     ]}})):undefined,
   };
   return getPrisma().$transaction(async db=>{
-    const count=await db.payment.count({where});
+    const aggregate=await db.payment.aggregate({where,_count:true,_sum:{amount:true}});
+    const count=aggregate._count;
     const page=Math.min(f.page,Math.max(1,Math.ceil(count/financePageSize)));
     const rows=await db.payment.findMany({where,orderBy:[{paidAt:'desc'},{createdAt:'desc'},{id:'asc'}],
       skip:(page-1)*financePageSize,take:financePageSize,
       select:{id:true,invoiceId:true,status:true,amount:true,method:true,paidAt:true,invoice:{select:{period:true,enrollment:{select:enrollment}}}},
     });
-    return {rows,count,page};
+    return {rows,count,page,total:aggregate._sum.amount?.toFixed(0)??'0'};
   },{isolationLevel:'RepeatableRead'});
 }
 export function financeInvoice(id:string){

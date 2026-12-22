@@ -124,6 +124,12 @@ test('Admin overview links match the five PostgreSQL scopes and search opens Adm
     assert.ok(attendanceList.includes('data-pending-group="'+group.id+'"'));
     const debtList=await html(metric(overview,'debt').href,session);
     assert.ok(debtList.includes('data-record="'+invoice.id+'"')&&debtList.includes('Qarzdor hisoblar'));
+    const report=await html('/analytics?month='+today.slice(0,7),session);
+    const revenue=report.match(/<a[^>]*data-revenue="(\d+)"[^>]*>/);
+    assert.ok(revenue);
+    const historyHref=revenue[0].match(/ href="([^"]+)"/)?.[1]?.replaceAll('&amp;','&');
+    assert.ok(historyHref);
+    assert.ok((await html(historyHref,session)).includes('data-finance-total="'+revenue[1]+'"'));
     const orderList=await html(metric(overview,'shop').href,session);
     assert.ok(orderList.includes('id="order-'+pending.id+'"'));
     assert.ok(!orderList.includes('id="order-'+sent.id+'"'));

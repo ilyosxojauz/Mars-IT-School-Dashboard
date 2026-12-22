@@ -13,7 +13,8 @@ export const statuses: Record<string,string> = {
 export const uzMoney = (amount: number | bigint) => {
   const minor = BigInt(amount);
   const fraction = (minor < 0n ? -minor : minor) % 100n;
-  return (minor < 0n && minor > -100n ? '−' : '') + new Intl.NumberFormat('uz-UZ').format(minor / 100n) + (fraction ? ',' + String(fraction).padStart(2,'0') : '') + ' so‘m';
+  const whole = (minor / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g,'\u00a0');
+  return (minor < 0n && minor > -100n ? '−' : '') + whole + (fraction ? ',' + String(fraction).padStart(2,'0') : '') + ' so‘m';
 };
 export const amountText = (amount: number | string | null) => {
   const minor = BigInt(amount ?? 0);
