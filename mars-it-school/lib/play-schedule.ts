@@ -55,19 +55,27 @@ export function nextScheduledSlot(schedule:string,duration:number,leftAt:string|
   return null;
 }
 
+type Timetable = { schedule:string; lessonDurationMinutes:number };
+
+export function lessonWindowsForDay(group:Timetable,date:string) {
+  const midnight=Date.parse(date+'T00:00:00Z');
+  return scheduledBlocks(group.schedule,group.lessonDurationMinutes).flatMap(block=>
+    [0,-1].flatMap(offset=>{
+      const day=midnight+offset*dayMs;
+      if(!block.days.includes(weekday(day)))return [];
+      const start=day-shift+block.start*60_000;
+      const until=start+block.length*60_000;
+      if(until<=midnight-shift||start===until)return [];
+      return [{date:new Date(day).toISOString().slice(0,10),start,until}];
+    })).sort((a,b)=>a.start-b.start);
+}
+
 export function activeLesson(groups: { name: string; schedule: string; lessonDurationMinutes: number; joinedAt: string; leftAt: string | null }[], now = Date.now()) {
-  const local = new Date(now + shift);
-  const midnight = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate());
+  const localDate = new Date(now + shift).toISOString().slice(0,10);
   let latest: { group: string; until: number } | null = null;
-  for (const group of groups) for (const block of scheduledBlocks(group.schedule, group.lessonDurationMinutes)) {
-    for (const offset of [0, -1]) {
-      const day = midnight + offset * dayMs;
-      const date = new Date(day).toISOString().slice(0, 10);
-      if (date < group.joinedAt || (group.leftAt && date > group.leftAt) || !block.days.includes((new Date(day).getUTCDay() + 6) % 7)) continue;
-      const start = day - shift + block.start * 60_000;
-      const until = start + block.length * 60_000;
-      if (start <= now && now < until && (!latest || until > latest.until)) latest = { group: group.name, until };
-    }
+  for (const group of groups) for (const {date,start,until} of lessonWindowsForDay(group,localDate)) {
+    if (date < group.joinedAt || (group.leftAt && date > group.leftAt)) continue;
+    if (start <= now && now < until && (!latest || until > latest.until)) latest = { group: group.name, until };
   }
   return latest;
 }

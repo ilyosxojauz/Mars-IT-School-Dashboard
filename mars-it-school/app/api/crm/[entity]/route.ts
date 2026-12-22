@@ -21,7 +21,14 @@ async function write(request:Request, context:Context) {
   const teacherId=user.role==='TEACHER' && entity==='attendance' ? user.teacherId : null;
   if ((!teacherId && user.role!=='ADMIN') || !sameOrigin(request)) return Response.json({error:'Ruxsat yo‘q.'},{status:403});
   if (!entities.includes(entity as Entity)) return Response.json({error:'Bo‘lim topilmadi.'},{status:404});
-  const input = await request.json().catch(() => null);
+  let input = await request.json().catch(() => null);
+  const requestKey=entity==='payments'&&request.method==='POST'?request.headers.get('Idempotency-Key'):null;
+  if(requestKey&&input&&typeof input==='object'&&!Array.isArray(input)){
+    if(input.requestId!==undefined&&input.requestId!==requestKey){
+      return Response.json({error:'To‘lov so‘rov raqamlari mos kelmadi.'},{status:400});
+    }
+    input={...input,requestId:requestKey};
+  }
   try {
     const id = await mutate(entity as Entity,request.method,input,teacherId??undefined);
     return Response.json({id},{status:request.method === 'POST' ? 201 : 200});

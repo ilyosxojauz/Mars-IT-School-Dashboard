@@ -4,6 +4,24 @@ export const achievementTiers = {
   attendance:[5,20,50], homework:[1,10,30], exams:[1,5,10],
   coins:[20,100,300], xp:[100,500,1500], streak:[3,7,14],
 } as const;
+export type AchievementKey=keyof typeof achievementTiers;
+const achievementLabels:Record<AchievementKey,{name:string;unit:string}>={
+  attendance:{name:'Davomat',unit:'qatnashilgan dars'},
+  homework:{name:'Uyga vazifa',unit:'qabul qilingan ish'},
+  exams:{name:'Imtihon',unit:'60+ ball bilan qabul qilingan test'},
+  coins:{name:'Coin',unit:'yig‘ilgan Coin'},
+  xp:{name:'XP',unit:'XP'},
+  streak:{name:'Streak',unit:'eng uzun ketma-ketlik, kun'},
+};
+const medals=['Hali olinmagan','Bronza','Kumush','Oltin'] as const;
+export function achievementProgress(values:Record<AchievementKey,number>){
+  return (Object.keys(achievementTiers) as AchievementKey[]).map(key=>{
+    const tiers=achievementTiers[key],value=values[key];
+    const tier=tiers.filter(target=>value>=target).length;
+    return {key,...achievementLabels[key],tiers,value,tier,medal:medals[tier],
+      target:tiers[Math.min(tier,tiers.length-1)],nextMedal:medals[tier+1]??null};
+  });
+}
 
 export const tashkentDate = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Tashkent', year: 'numeric', month: '2-digit', day: '2-digit',

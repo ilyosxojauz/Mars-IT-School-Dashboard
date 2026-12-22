@@ -38,7 +38,7 @@ export async function getStudentRecords() {
     const due = BigInt(invoice.amountDue.toFixed(0));
     const paid = invoice.paymentRecords.reduce((sum, payment) =>
       payment.status === 'CONFIRMED' ? sum + BigInt(payment.amount.toFixed(0)) : sum, 0n);
-    return { ...invoice, group: group.name, due, paid, balance: due - paid };
+    return { ...invoice, group: group.name, course:group.course.name, due, paid, balance: due - paid };
   })).sort((a, b) => b.period.localeCompare(a.period));
   const payments = invoices.flatMap(invoice => invoice.paymentRecords.map(payment => ({
     ...payment, group: invoice.group, period: invoice.period,
@@ -46,5 +46,5 @@ export async function getStudentRecords() {
   const attendance = groups.flatMap(({ group, attendanceRecords }) => attendanceRecords.map(record => ({
     ...record, group: group.name,
   }))).sort((a, b) => b.date.localeCompare(a.date));
-  return { groups, invoices, payments, attendance, debt: invoices.reduce((sum, item) => sum + item.balance, 0n) };
+  return { groups, invoices, payments, attendance, debt: invoices.reduce((sum, item) => sum+(item.balance>0n?item.balance:0n),0n) };
 }

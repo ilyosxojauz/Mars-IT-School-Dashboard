@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { ArrowUpRight, BrainCircuit, Braces, ChartNoAxesColumnIncreasing, Code2, Layers, ListChecks, Package, Trophy, Workflow } from 'lucide-react';
 import { algoOverview } from '@/lib/algo';
-import { algoCategories, algoProblems } from '@/lib/algo-catalog';
+import { algoCategories } from '@/lib/algo-catalog';
+import { studentAlgoProblems } from '@/lib/game-content';
 import { getStudentAccount } from '../data';
 import styles from './algo.module.css';
 
@@ -9,7 +10,7 @@ const icons={python: Workflow,javascript: Braces,algorithms: Code2,logic: BrainC
 
 export default async function AlgoPage({searchParams}: {searchParams:Promise<{category?:string}>}) {
   const [student,query]=await Promise.all([getStudentAccount(),searchParams]);
-  const {solves,top,mine}=await algoOverview(student.id);
+  const [{solves,top,mine},algoProblems]=await Promise.all([algoOverview(student.id),studentAlgoProblems()]);
   const accepted=new Set(solves.map(row=>row.problemId));
   const category=query.category&&Object.hasOwn(algoCategories,query.category)?query.category as keyof typeof algoCategories:null;
   const visible=algoProblems.filter(problem=>!category||problem.category===category);

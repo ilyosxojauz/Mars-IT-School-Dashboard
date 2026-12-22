@@ -31,6 +31,7 @@ model Course {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   groupRecords Group[]
+  certificates StudentCertificate[]
 }
 
 model Parent {
@@ -83,6 +84,14 @@ model Student {
   user User?
   @@index([parentId])
   @@index([lastName])
+}
+
+model GameContent {
+  kind String
+  key String
+  data Json
+  updatedAt DateTime @updatedAt
+  @@id([kind, key])
 }
 
 model AlgoAttempt {
@@ -209,10 +218,13 @@ model StudentCertificate {
   issuedAt DateTime
   verificationUrl String?
   revokedAt DateTime?
+  courseId String?
+  course Course? @relation(fields: [courseId], references: [id], onDelete: Restrict)
   hackEntryId String?
   hackEntry HackEntry? @relation(fields: [hackEntryId], references: [id], onDelete: SetNull)
   @@unique([studentId, hackEntryId])
   @@index([studentId, issuedAt])
+  @@index([courseId, issuedAt])
 }
 
 model DailyPracticeDay {
@@ -546,6 +558,13 @@ model Payment {
   updatedAt DateTime @updatedAt
   @@index([invoiceId])
   @@index([paidAt])
+}
+
+model PaymentRequest {
+  id String @id @db.Uuid
+  paymentId String @unique
+  payload String
+  createdAt DateTime @default(now())
 }
 
 model Attendance {

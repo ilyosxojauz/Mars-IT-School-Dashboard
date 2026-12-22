@@ -14,7 +14,7 @@ import { isPeople,type PeopleQuery } from '@/lib/admin-people';
 import { PeopleList } from '@/components/people-list';
 import { PeopleProfile } from '@/components/people-profile';
 
-const sections=['courses','groups','payments'];
+const sections=['courses','groups'];
 export default async function Page({params,searchParams}:{
   params:Promise<{section:string}>;searchParams:Promise<PeopleQuery&EducationQuery>;
 }) {
@@ -44,7 +44,6 @@ export default async function Page({params,searchParams}:{
     if(section==='groups')return <AdminGroupProfile id={query.profile} query={query}/>;
     if(section==='courses')return <AdminCourseProfile id={query.profile} query={query}/>;
   }
-  const debt=section==='payments'&&query.view==='debt';
   const data=await dataset();
   const branch=section==='groups'&&typeof query.branch==='string'&&query.branch.length<=160?
     await getPrisma().branch.findUnique({where:{id:query.branch},select:{id:true,name:true}}):null;
@@ -56,6 +55,6 @@ export default async function Page({params,searchParams}:{
   return <>
     {branch&&<div className="tabs"><Link className="secondary-button" href={branchLink(branch.id)}>{branch.name}</Link>
       <Link className="secondary-button" href="/groups">Barcha guruhlar</Link></div>}
-    <Management key={[section,debt,branch?.id].join(':')} section={entity} data={data} initialView={debt?'debt':undefined}/>
+    <Management key={[section,branch?.id].join(':')} section={entity} data={data}/>
   </>;
 }

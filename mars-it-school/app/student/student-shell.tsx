@@ -71,7 +71,8 @@ export function StudentShell({ schoolName, name, avatar, coins, xp, initialTheme
   const segment = pathname.slice('/student/'.length);
   const active = isStudentRoute(segment) ? segment
     : segment.startsWith('courses/') || segment.startsWith('lesson/') ? 'courses'
-    : segment.startsWith('algo/') ? 'algo' : segment.startsWith('hackathon/') ? 'hackathon' : null;
+    : segment.startsWith('algo/') ? 'algo' : segment.startsWith('hackathon/') ? 'hackathon'
+    : segment.startsWith('certificates/') ? 'profile' : null;
   const inGames = active === 'games' || Boolean(active?.startsWith('games/'));
   const [theme, setTheme] = useState(initialTheme);
   const [compact, setCompact] = useState(initialCompact);
@@ -157,10 +158,10 @@ export function StudentShell({ schoolName, name, avatar, coins, xp, initialTheme
           <div className={styles.headerControls} ref={controls}>
             <div className={styles.balances}>
               <Link href={studentHref('coins')} className={styles.coin} title={`${coins.toLocaleString('uz-Latn-UZ')} Coin · Coin tarixi`}><Coins size={17} aria-hidden="true" />
-                <strong>{coins.toLocaleString('uz-Latn-UZ')}</strong> <span>Coin</span>
+                <strong data-header-coin={coins}>{coins.toLocaleString('uz-Latn-UZ')}</strong> <span>Coin</span>
               </Link>
               <Link href={studentHref('level')} className={styles.xp} title={`${xp.toLocaleString('uz-Latn-UZ')} XP · Daraja`}>
-                <Zap size={16} aria-hidden="true" /><strong>{xp.toLocaleString('uz-Latn-UZ')}</strong><span>XP</span>
+                <Zap size={16} aria-hidden="true" /><strong data-header-xp={xp}>{xp.toLocaleString('uz-Latn-UZ')}</strong><span>XP</span>
               </Link>
             </div>
 

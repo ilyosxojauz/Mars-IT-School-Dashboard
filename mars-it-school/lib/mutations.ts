@@ -1,4 +1,5 @@
 ﻿import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
 import { credentials } from './account-input.ts';
 import { createAccount } from './accounts.ts';
 import { insert, remove, transaction, update, type Connection, type Value } from './db.ts';
@@ -13,7 +14,7 @@ export class MutationError extends Error {
     this.status = status;
   }
 }
-const envelope = z.object({ id:z.string().min(1).max(160).optional(), data:z.unknown().optional() });
+const envelope = z.object({ id:z.string().min(1).max(160).optional(), data:z.unknown().optional(), requestId:z.uuid().optional() });
 
 async function checkCapacity(db:Connection, groupId:string, newCapacity?:number) {
   const [group] = await db.query('SELECT * FROM "Group" WHERE "id" = ?',groupId);
@@ -27,6 +28,20 @@ async function checkCapacity(db:Connection, groupId:string, newCapacity?:number)
 async function confirmedTotal(db:Connection, invoiceId:string, excludedId = '') {
   const rows = await db.query('SELECT "amount" FROM "Payment" WHERE "invoiceId" = ? AND "status" = ? AND "id" <> ?',invoiceId,'CONFIRMED',excludedId);
   return rows.reduce((sum,row) => sum + BigInt(row.amount ?? 0),0n);
+}
+
+async function reservePayment(db:Connection, requestId:string, values:Record<string,Value>){
+  const paymentId=randomUUID();
+  const payload=JSON.stringify([values.invoiceId,values.amount,values.paidAt,values.method,values.status]);
+  const inserted=await db.run(
+    'INSERT INTO "PaymentRequest" ("id","paymentId","payload") VALUES (CAST(? AS UUID),?,?) ON CONFLICT ("id") DO NOTHING',
+    requestId,paymentId,payload,
+  );
+  if(inserted)return {paymentId,replay:false};
+  const [request]=await db.query('SELECT "paymentId","payload" FROM "PaymentRequest" WHERE "id"=CAST(? AS UUID)',requestId);
+  if(!request)throw Error('Payment request serialization conflict');
+  if(request.payload!==payload)throw new MutationError('Bu so‘rov raqami boshqa to‘lov ma’lumotlari bilan ishlatilgan.',409);
+  return {paymentId:String(request.paymentId),replay:true};
 }
 
 export async function mutate(entity:Entity, method:string, input:unknown, teacherId?:string) {
@@ -50,6 +65,9 @@ export async function mutate(entity:Entity, method:string, input:unknown, teache
   if (account&&!account.success) throw new MutationError(account.error.issues[0].message);
   try {
     return await transaction(async db => {
+      const reservation=entity==='payments'&&method==='POST'&&request.data.requestId?
+        await reservePayment(db,request.data.requestId,values):null;
+      if(reservation?.replay)return reservation.paymentId;
       if (teacherId) {
         if (entity!=='attendance') throw new MutationError('Ruxsat yo‘q.',403);
         if (id) {
@@ -115,7 +133,7 @@ export async function mutate(entity:Entity, method:string, input:unknown, teache
         throw new MutationError('Hisob summasi tasdiqlangan to‘lovlardan kichik bo‘lishi mumkin emas.',409);
       }
       if (method === 'POST') {
-        const created=await insert(db,entity,values);
+        const created=await insert(db,entity,values,reservation?.paymentId);
         if (account&&account.success) await createAccount(db,account.data.username,account.data.password,entity==='teachers'?'TEACHER':'STUDENT',created);
         return created;
       }

@@ -2,14 +2,15 @@ import Link from 'next/link';
 import { ArrowLeft, Braces } from 'lucide-react';
 import { notFound } from 'next/navigation';
 import { algoHistory, algoRunnerReady } from '@/lib/algo';
-import { algoCategories, findAlgoProblem } from '@/lib/algo-catalog';
+import { algoCategories } from '@/lib/algo-catalog';
+import { studentAlgoProblem } from '@/lib/game-content';
 import { getStudentAccount } from '../../data';
 import { AlgoEditor } from '../editor';
 import styles from '../algo.module.css';
 
 export default async function AlgoProblemPage({params}: {params:Promise<{id:string}>}) {
   const [student,route]=await Promise.all([getStudentAccount(),params]);
-  const problem=findAlgoProblem(route.id);
+  const problem=await studentAlgoProblem(route.id);
   if(!problem)notFound();
   const [history,ready]=await Promise.all([algoHistory(student.id,problem.id),algoRunnerReady()]);
   return <div className={styles.workbench}>

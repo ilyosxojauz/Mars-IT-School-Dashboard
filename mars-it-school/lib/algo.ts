@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { getPrisma } from './db.ts';
 import { MutationError } from './mutations.ts';
-import { findAlgoProblem, type AlgoValue, type Language } from './algo-catalog.ts';
-import { hiddenAlgoTests } from './algo-tests.ts';
+import type { AlgoValue, Language } from './algo-catalog.ts';
+import { configuredAlgoProblem } from './game-content.ts';
 
 async function runner() {
   const configured=process.env.ALGO_RUNNER_URL;
@@ -60,12 +60,13 @@ const same=(actual:unknown,expected:AlgoValue):boolean=>Array.isArray(expected)?
   Array.isArray(actual)&&actual.length===expected.length&&expected.every((value,index)=>same(actual[index],value)):actual===expected;
 
 export async function judgeAlgo(studentId:string,problemId:string,language:Language,code:string,submit:boolean) {
-  const problem=findAlgoProblem(problemId);
+  const problem=await configuredAlgoProblem(problemId);
   if(!problem)throw new MutationError('Masala topilmadi.',404);
+  if(!problem.languages.includes(language))throw new MutationError('Bu masala uchun tanlangan til mavjud emas.',400);
   if(active.has(studentId))throw new MutationError('Avvalgi tekshiruv hali davom etmoqda.',429);
   active.add(studentId);
   try {
-    const tests=submit?[...problem.examples,...hiddenAlgoTests[problem.id]]:problem.examples;
+    const tests=submit?[...problem.examples,...problem.hidden]:problem.examples;
     let results;
     try {
       const {url,headers}=await runner();

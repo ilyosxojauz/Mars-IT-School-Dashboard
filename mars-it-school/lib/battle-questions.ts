@@ -1,5 +1,7 @@
 import { randomInt } from 'node:crypto';
-import { battleTiming, type BattleCategory, type BattleDifficulty } from './battle-rules.ts';
+import type { Prisma } from '@prisma/client';
+import { battleCategories, battleDifficulties, battleTiming, type BattleCategory, type BattleDifficulty } from './battle-rules.ts';
+import { contentOf, type QuestionItem } from './game-content.ts';
 
 type Entry = readonly [prompt: string, correct: string, wrong1: string, wrong2: string, wrong3: string];
 type Bank = Record<BattleCategory, Record<BattleDifficulty, readonly Entry[]>>;
@@ -118,9 +120,33 @@ function shuffle<T>(items: readonly T[]): T[] {
   return result;
 }
 
-export function battleQuestions(category: BattleCategory, difficulty: BattleDifficulty): BattleQuestion[] {
-  return shuffle(bank[category][difficulty]).slice(0, battleTiming.rounds).map(([prompt, answer, ...wrong]) => {
-    const options = shuffle([answer, ...wrong]);
-    return { prompt, options, correct: options.indexOf(answer) };
+const names=(category:BattleCategory,difficulty:BattleDifficulty)=>bank[category][difficulty].map(
+  ([prompt,answer,...wrong],index)=>({key:`bank-${category.toLowerCase()}-${difficulty}-${index+1}`,
+    data:{category,difficulty,prompt,options:[answer,...wrong],correct:0}}));
+
+const defaults=battleCategories.flatMap(category=>battleDifficulties.flatMap(difficulty=>names(category,difficulty)));
+export function builtInBattleQuestion(key:string) {
+  return defaults.find(item=>item.key===key)?.data;
+}
+
+export async function battleBank(db:Pick<Prisma.TransactionClient,'gameContent'>) {
+  const edits=new Map((await contentOf<QuestionItem>(db,'battle')).map(item=>[item.key,item.data]));
+  return [
+    ...defaults.map(item=>{
+      const data=edits.get(item.key);
+      edits.delete(item.key);
+      return {...item,data:data??item.data,custom:Boolean(data)};
+    }),
+    ...[...edits].map(([key,data])=>({key,data,custom:true})),
+  ];
+}
+
+export async function battleQuestions(db:Prisma.TransactionClient,category:BattleCategory,difficulty:BattleDifficulty):Promise<BattleQuestion[]> {
+  const matching=(await battleBank(db)).filter(item=>item.data.category===category&&item.data.difficulty===difficulty);
+  const selected=[...shuffle(matching.filter(item=>item.custom)),...shuffle(matching.filter(item=>!item.custom))];
+  return shuffle(selected.slice(0,battleTiming.rounds)).map(({data})=>{
+    const answer=data.options[data.correct];
+    const options=shuffle(data.options);
+    return {prompt:data.prompt,options,correct:options.indexOf(answer)};
   });
 }

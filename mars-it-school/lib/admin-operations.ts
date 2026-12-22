@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { getPrisma } from './db.ts';
 import { today } from './entities.ts';
 import { scheduledStartsForDay,slotTime } from './play-schedule.ts';
+import { financeDebt } from './finance.ts';
 
 export function dashboardDay(input:unknown) {
   if(typeof input!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(input))return today();
@@ -60,18 +61,11 @@ export async function dailyOperations(date:string,groupId?:string){
 
 export async function adminOverview(date:string){
   const db=getPrisma();
-  const [daily,active,orders,[finance]]=await Promise.all([
+  const [daily,active,orders,finance]=await Promise.all([
     dailyOperations(date),
     db.student.count({where:{enrollmentRecords:{some:activeEnrollments(date)}}}),
     db.coinPurchase.count({where:{status:'PENDING'}}),
-    db.$queryRaw<{debt:string;count:number}[]>`
-      WITH balances AS (
-        SELECT i."amountDue"-coalesce(sum(p.amount),0) AS balance
-        FROM "Invoice" i LEFT JOIN "Payment" p ON p."invoiceId"=i.id AND p.status='CONFIRMED'
-        GROUP BY i.id
-      )
-      SELECT coalesce(sum(balance),0)::text AS debt,count(*)::int AS count FROM balances WHERE balance>0
-    `,
+    financeDebt(),
   ]);
   return {...daily,active,orders,debt:BigInt(finance.debt),debtCount:finance.count};
 }

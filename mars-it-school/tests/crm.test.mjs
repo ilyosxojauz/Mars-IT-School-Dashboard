@@ -217,6 +217,120 @@ test('PostgreSQL CRUD, relations, unique constraints, capacity and fractional pa
   }
 });
 
+test('Admin Finance reconciles partial payments, idempotent retries, Student balances and notifications', {timeout:125_000}, async()=>{
+  const {getPrisma}=await import('../lib/db.ts');
+  const {financeDebt}=await import('../lib/finance.ts');
+  const {uzMoney}=await import('../lib/entities.ts');
+  const {randomUUID}=await import('node:crypto');
+  const {setTimeout:delay}=await import('node:timers/promises');
+  const db=getPrisma();
+  const tag='Finance'+stamp,password='Finance-test.5A';
+  const refs={},paymentIds=[],keys=[randomUUID(),randomUUID(),randomUUID()];
+  async function write(path,body,status=201,cookie=admin){
+    const response=await send(path,body,{cookie});
+    const raw=await response.text();
+    assert.equal(response.status,status,raw.slice(0,350));
+    return raw?JSON.parse(raw):null;
+  }
+  async function html(path,cookie=admin){
+    const response=await page(path,cookie);
+    assert.equal(response.status,200,path);
+    return (await response.text()).replace(/<!--.*?-->/g,'');
+  }
+  async function notice(cookie,id){
+    const cutoff=Date.now()+12_000;
+    while(Date.now()<cutoff){
+      const response=await page('/api/notifications?category=payments',cookie);
+      assert.equal(response.status,200);
+      const result=await response.json();
+      const found=result.items.find(item=>item.kind==='payment_update'&&item.href==='/student/payments#payment-'+id);
+      if(found)return found;
+      await delay(220);
+    }
+    assert.fail('Missing payment notification for '+id);
+  }
+  const debtPath='/payments?view=debt';
+  const debtValue=markup=>markup.match(/data-finance-debt="([^"]+)"/)?.[1];
+  const dashboardValue=markup=>markup.match(/data-metric="debt"[^>]*>[\s\S]*?data-value="([^"]+)"/)?.[1];
+  try{
+    const baseline=BigInt((await financeDebt()).debt);
+    const teacher=await db.teacher.findFirstOrThrow({select:{id:true}});
+    refs.student=(await write('/api/crm/students',{data:{firstName:tag,lastName:'Sinov',phone:'',
+      parentId:'parent-0',username:'finance.student.'+stamp,password}})).id;
+    const learner=await login('finance.student.'+stamp,password,'/student/dashboard');
+    refs.course=(await write('/api/crm/courses',{data:{name:tag+' Kurs',description:'Sinov narxi',monthlyPrice:'160.00',duration:3}})).id;
+    refs.branch=(await db.branch.create({data:{name:tag+' Filial'}})).id;
+    refs.group=(await db.group.create({data:{name:tag+' Guruh',branchId:refs.branch,courseId:refs.course,teacherId:teacher.id,
+      capacity:4,schedule:'Dushanba 16:00'}})).id;
+    refs.enrollment=(await write('/api/crm/enrollments',{data:{studentId:refs.student,groupId:refs.group,joinedAt:today}})).id;
+    const period=today.slice(0,7);
+    const filter={branch:refs.branch,group:refs.group,student:refs.student,from:today,to:today};
+    const options=await html('/payments?'+new URLSearchParams({...filter,view:'invoices'}));
+    assert.ok(options.includes(tag+' Kurs')&&options.includes('160 so‘m')&&options.includes('Hisob-faktura yaratish'));
+    refs.invoice=(await write('/api/crm/invoices',{data:{enrollmentId:refs.enrollment,period,dueDate:today,amountDue:'100.00'}})).id;
+    const invoiceUrl='/payments?invoice='+refs.invoice;
+    const initial=await html(invoiceUrl);
+    assert.ok(initial.includes('data-invoice-due="10000"')&&initial.includes('data-invoice-paid="0"')&&initial.includes('data-invoice-balance="10000"'));
+    assert.equal(debtValue(await html(debtPath)),String(baseline+10000n));
+
+    const first={requestId:keys[0],data:{invoiceId:refs.invoice,amount:'40.25',paidAt:today,method:'CARD',status:'CONFIRMED'}};
+    await write('/api/crm/payments',first,403,learner);
+    const duplicates=await Promise.all([write('/api/crm/payments',first),write('/api/crm/payments',first)]);
+    assert.equal(duplicates[0].id,duplicates[1].id);
+    paymentIds.push(duplicates[0].id);
+    assert.equal(await db.payment.count({where:{invoiceId:refs.invoice}}),1);
+    const amountChanged={...first,data:{...first.data,amount:'40.26'}};
+    await write('/api/crm/payments',amountChanged,409);
+    const studentPartial=await html('/student/payments',learner);
+    assert.ok(studentPartial.includes('data-student-debt="5975"')&&studentPartial.includes('59,75 so‘m'));
+    const partial=await html(invoiceUrl);
+    assert.ok(partial.includes('data-invoice-paid="4025"')&&partial.includes('data-invoice-balance="5975"'));
+    assert.ok((await html(debtPath+'&'+new URLSearchParams({...filter,status:'PARTIAL'}))).includes('data-record="'+refs.invoice+'"'));
+    assert.equal(debtValue(await html(debtPath)),String(baseline+5975n));
+    assert.equal(dashboardValue(await html('/')),uzMoney(baseline+5975n));
+    assert.equal((await notice(learner,paymentIds[0])).title,'To‘lov tasdiqlandi');
+
+    const pending=await write('/api/crm/payments',{requestId:keys[2],data:{...first.data,amount:'5.00',status:'PENDING'}});
+    paymentIds.push(pending.id);
+    assert.ok((await html('/student/payments',learner)).includes('data-student-debt="5975"'));
+    const ending={...first.data,amount:'59.75',method:'CASH'};
+    const finish=await fetch(base+'/api/crm/payments',{method:'POST',headers:{Origin:base,Cookie:admin,
+      'Content-Type':'application/json','Idempotency-Key':keys[1]},body:JSON.stringify({data:ending})});
+    assert.equal(finish.status,201);
+    paymentIds.push((await finish.json()).id);
+    const replay=await write('/api/crm/payments',{requestId:keys[1],data:ending});
+    assert.equal(replay.id,paymentIds[2]);
+    const closed=await html(invoiceUrl);
+    assert.ok(closed.includes('data-invoice-paid="10000"')&&closed.includes('data-invoice-balance="0"')&&closed.includes('To‘langan'));
+    assert.ok((await html('/student/payments',learner)).includes('data-student-debt="0"'));
+    assert.ok(!(await html(debtPath+'&'+new URLSearchParams(filter))).includes('data-record="'+refs.invoice+'"'));
+    assert.equal(debtValue(await html(debtPath)),String(baseline));
+    assert.equal(dashboardValue(await html('/')),uzMoney(baseline));
+    assert.equal((await notice(learner,paymentIds[2])).title,'To‘lov tasdiqlandi');
+    assert.equal(await db.notificationEvent.count({where:{objectId:paymentIds[0],kind:'payment_update'}}),1);
+    assert.equal(await db.notificationEvent.count({where:{objectId:paymentIds[2],kind:'payment_update'}}),1);
+    const history=await html('/payments?'+new URLSearchParams({...filter,view:'history',status:'CONFIRMED'}));
+    assert.ok(history.includes('data-payment="'+paymentIds[0]+'"')&&history.includes('data-payment="'+paymentIds[2]+'"'));
+    assert.ok(!history.includes('data-payment="'+pending.id+'"'));
+    await write('/api/crm/payments',{requestId:randomUUID(),data:{...ending,amount:'0.01'}},409);
+  }finally{
+    await db.paymentRequest.deleteMany({where:{id:{in:keys}}});
+    if(refs.invoice){
+      const payments=await db.payment.findMany({where:{invoiceId:refs.invoice},select:{id:true}});
+      const events=(await db.notificationEvent.findMany({where:{objectId:{in:[refs.invoice,...payments.map(item=>item.id)]}},select:{id:true}})).map(row=>row.id);
+      await db.notification.deleteMany({where:{eventId:{in:events}}});
+      await db.notificationEvent.deleteMany({where:{id:{in:events}}});
+      await db.payment.deleteMany({where:{invoiceId:refs.invoice}});
+      await db.invoice.deleteMany({where:{id:refs.invoice}});
+    }
+    if(refs.enrollment)await db.enrollment.deleteMany({where:{id:refs.enrollment}});
+    if(refs.group)await db.group.deleteMany({where:{id:refs.group}});
+    if(refs.branch)await db.branch.deleteMany({where:{id:refs.branch}});
+    if(refs.course)await db.course.deleteMany({where:{id:refs.course}});
+    if(refs.student)await db.student.deleteMany({where:{id:refs.student}});
+  }
+});
+
 test('Admin People profiles link families and enrollment reaches the Teacher and Student accounts', {timeout:125_000}, async()=>{
   const {getPrisma}=await import('../lib/db.ts');
   const db=getPrisma();
@@ -983,6 +1097,10 @@ test('Battle Arena plays a live match with two Student accounts over SSE', { tim
   const ids=[], cookies=[], rooms=[], connections=[];
   const path='/api/student/battle';
   const settings={category:'Python',difficulty:'medium'};
+  const bankKey='integration-battle-'+stamp;
+  const bankPrompt='Battle admin fixture '+stamp;
+  const saveBank=prompt=>send('/api/admin/game-content',{kind:'battle',key:bankKey,
+    data:{...settings,prompt,options:['Array','Tuple','List','Map'],correct:2}},{cookie:admin});
   async function battle(data,cookie,expected=200){
     const res=await send(path,data,{cookie});
     const result=await res.json();
@@ -1043,6 +1161,7 @@ test('Battle Arena plays a live match with two Student accounts over SSE', { tim
     await db.enrollment.createMany({data:ids.map(studentId=>({studentId,groupId:group.id,joinedAt:today}))});
     assert.equal((await page('/student/games/battle',first)).status,200);
     assert.equal((await page(path)).status,401);
+    assert.equal((await saveBank(bankPrompt)).status,200);
     const pending=await battle({action:'search',...settings},first);
     rooms.push(pending.roomId);
     const firstLive=connect(pending.roomId,first);
@@ -1053,6 +1172,7 @@ test('Battle Arena plays a live match with two Student accounts over SSE', { tim
     const secondLive=connect(matched.roomId,second);
     await Promise.all([firstLive.until(s=>s.phase==='countdown'),secondLive.until(s=>s.phase==='countdown')]);
     const storage=await db.battleRoom.findUniqueOrThrow({where:{id:matched.roomId},select:{questions:true}});
+    assert.ok(storage.questions.some(question=>question.prompt===bankPrompt&&question.options[question.correct]==='List'));
     for(let round=0;round<4;round++){
       const [a,b]=await Promise.all([firstLive.until(s=>s.phase==='question'&&s.round===round),secondLive.until(s=>s.phase==='question'&&s.round===round)]);
       assert.equal(a.question.correct,null);
@@ -1080,6 +1200,15 @@ test('Battle Arena plays a live match with two Student accounts over SSE', { tim
     const lobby=await (await page(path,first)).json();
     assert.equal(lobby.history[0].outcome,'win');
     assert.ok(lobby.ranking.some(row=>row.self&&row.xp===25));
+    assert.equal((await saveBank('Updated '+bankPrompt)).status,200);
+    const history=await db.battleRoom.findUniqueOrThrow({where:{id:matched.roomId},select:{questions:true,status:true}});
+    assert.equal(history.status,'FINISHED');
+    assert.deepEqual(history.questions,storage.questions);
+    const adminResult=await page('/battle-arena?status=FINISHED&room='+matched.roomId,admin);
+    assert.equal(adminResult.status,200);
+    const resultHtml=await adminResult.text();
+    assert.ok(resultHtml.includes('data-room-id="'+matched.roomId+'"'));
+    assert.ok(resultHtml.includes('>'+bankPrompt+'</strong>'));
     const {getGamificationOverview}=await import('../lib/gamification.ts');
     assert.equal((await getGamificationOverview(ids[0])).battleXp,25);
     for(const capacity of [3,4,6,8]){
@@ -1100,8 +1229,11 @@ test('Battle Arena plays a live match with two Student accounts over SSE', { tim
     const bot=await battle({action:'bot',...settings},first);
     rooms.push(bot.roomId);
     assert.ok((await (await page(path+'/'+bot.roomId,first)).json()).players.some(p=>p.name==='Orbita bot'));
+    const botRoom=await db.battleRoom.findUniqueOrThrow({where:{id:bot.roomId},select:{questions:true}});
+    assert.ok(botRoom.questions.some(question=>question.prompt==='Updated '+bankPrompt));
   }finally{
     await Promise.all(connections.map(close=>close()));
+    await db.gameContent.deleteMany({where:{kind:'battle',key:bankKey}});
     await db.battleRoom.deleteMany({where:{id:{in:rooms}}});
     if(group){
       await db.enrollment.deleteMany({where:{groupId:group.id}});
@@ -1178,6 +1310,9 @@ test('Play games finish, persist records, pause for lessons, and run a group qui
       ({run}=await action(first,{action:'flip',id:run.id,index}));
     assert.equal(run.result,'win');
     assert.equal((await snapshot(first,'memory',run.id)).best,920);
+    const adminPlay=await page('/play?game=memory',admin);
+    assert.equal(adminPlay.status,200);
+    assert.ok((await adminPlay.text()).includes('data-run-id="'+run.id+'"'));
 
     ({run}=await action(first,{action:'start',game:'sudoku'}));
     const sudoku=(await loadRun(run.id)).state;
@@ -1317,6 +1452,14 @@ test('Play games finish, persist records, pause for lessons, and run a group qui
     const seat=await db.playQuizSeat.findUniqueOrThrow({where:{quizId_studentId:{quizId:room.id,studentId:ids[0]}}});
     assert.equal(seat.answers.length,1);
     assert.deepEqual(await getCoinHistory(ids[0],'2000-01-01','2100-01-01'),coinBefore);
+    assert.deepEqual(await getCoinHistory(ids[1],'2000-01-01','2100-01-01'),[]);
+    const reviewedQuiz=await page('/play?'+new URLSearchParams({group:group.id,date:today,game:'quiz'}),admin);
+    assert.equal(reviewedQuiz.status,200);
+    const reviewed=await reviewedQuiz.text();
+    assert.ok(reviewed.includes(group.name+' guruhining jadvaldagi darsi'));
+    assert.ok(reviewed.includes('data-quiz-id="'+room.id+'"'));
+    assert.ok(reviewed.includes('Yakunlangan'));
+    assert.ok(reviewed.includes('<summary>'+final.room.ownScore+'</summary>'));
   }finally{
     if(group){
       await db.enrollment.deleteMany({where:{groupId:group.id}});
@@ -1392,6 +1535,206 @@ test('Algo runs real code, grades hidden tests, persists history and awards XP o
   }finally{
     if(cookie)await send('/api/auth/logout',{},{cookie});
     if(studentId)await send('/api/crm/students',{id:studentId},{cookie:admin,method:'DELETE'});
+  }
+});
+
+test('Admin games publish Typing and Algo content and show real Student attempts', {timeout:120_000}, async()=>{
+  const {getPrisma}=await import('../lib/db.ts');
+  const {defaultTypingConfig}=await import('../lib/typing-rules.ts');
+  const {shiftDay}=await import('../lib/gamification-rules.ts');
+  const db=getPrisma();
+  const username='admin.games.'+stamp,password='Games-test.42';
+  const [typingKey,algoKey,dailyKey]=['typing','algo','daily'].map(kind=>'integration-'+kind+'-'+stamp);
+  const content='/api/admin/game-content';
+  let id,cookie;
+  const auth=(path,body,session=admin)=>send(path,body,{cookie:session});
+  async function json(path,body,session=admin){
+    const response=await auth(path,body,session);
+    const raw=await response.text();
+    assert.equal(response.status,200,raw.slice(0,500));
+    return JSON.parse(raw);
+  }
+  async function html(path,session=admin){
+    const response=await page(path,session);
+    assert.equal(response.status,200,path);
+    return response.text();
+  }
+  try{
+    const created=await auth('/api/crm/students',{data:{firstName:'GameAdmin',lastName:'Pilot '+stamp,phone:'',parentId:'parent-0',username,password}});
+    assert.equal(created.status,201);
+    id=(await created.json()).id;
+    cookie=await login(username,password,'/student/dashboard');
+    for(const path of ['/typing-arena','/battle-arena','/play','/algo']){
+      assert.match(await html(path),/data-admin-shell=""/);
+      assert.ok([302,307].includes((await page(path,cookie)).status),path);
+    }
+    const typing={kind:'typing',key:typingKey,data:{mode:'race',language:'en',difficulty:'hard',code:'javascript',
+      step:1,date:'',prompt:'Orbital typing fixture '+stamp,enabled:true}};
+    assert.equal((await auth(content,typing,cookie)).status,403);
+    await json(content,typing);
+    assert.ok((await html('/typing-arena?edit='+typingKey)).includes(typing.data.prompt));
+    const endpoint='/api/student/typing';
+    const config={...defaultTypingConfig,mode:'race',language:'en',difficulty:'hard',duration:15};
+    const run=await json(endpoint,{action:'start',config},cookie);
+    assert.equal(run.prompt,typing.data.prompt);
+    await json(content,{...typing,data:{...typing.data,prompt:'Updated '+typing.data.prompt}});
+    const next=await json(endpoint,{action:'start',config},cookie);
+    assert.equal(next.prompt,'Updated '+typing.data.prompt);
+    await db.typingRun.update({where:{id:run.id},data:{startedAt:new Date(Date.now()-10_000)}});
+    const finished=await json(endpoint,{action:'finish',id:run.id,events:Array.from(run.prompt,(key,index)=>[(index+1)*240,key])},cookie);
+    assert.equal(finished.accuracy,100);
+    assert.ok((await html('/typing-arena?mode=race&scope=race:en:hard:15:0')).includes('data-run-id="'+run.id+'"'));
+
+    const date=shiftDay(today,3);
+    const daily={...typing,key:dailyKey,data:{...typing.data,mode:'daily',date,language:'uz',difficulty:'medium',prompt:'Kunlik orbitadagi mashqlar '+stamp}};
+    await json(content,daily);
+    assert.equal((await auth(content,{...daily,key:'duplicate-'+dailyKey})).status,409);
+    assert.ok((await html('/typing-arena?mode=daily&date='+date)).includes(daily.data.prompt));
+
+    const secret='AlgoHiddenFixture'+stamp,title='Admin Algo fixture '+stamp;
+    const algo={kind:'algo',key:algoKey,data:{category:'functions',title,description:'Return the first argument.',
+      input:'A string.',output:'The same string.',level:'Boshlang‘ich',params:['value'],languages:['python'],
+      xp:17,examples:[{args:['hello'],expected:'hello'}],hidden:[{args:[secret],expected:secret}]}};
+    await json(content,algo);
+    assert.ok((await html('/algo?edit='+algoKey)).includes(secret));
+    assert.ok((await html('/student/algo?category=functions',cookie)).includes(title));
+    const problem=await html('/student/algo/'+algoKey,cookie);
+    assert.ok(problem.includes(title)&&problem.includes('hello'));
+    assert.ok(!problem.includes(secret));
+    const solve={problemId:algoKey,action:'submit',language:'python',code:'def solve(value):\n    return value'};
+    assert.equal((await auth('/api/student/algo',{...solve,language:'javascript'},cookie)).status,400);
+    const accepted=await json('/api/student/algo',solve,cookie);
+    assert.equal(accepted.status,'Accepted');
+    assert.equal(accepted.awarded,17);
+    assert.deepEqual(Object.keys(accepted.cases[1]).sort(),['sample','status']);
+    assert.ok(!JSON.stringify(accepted).includes(secret));
+    const attempt=await db.algoAttempt.findFirstOrThrow({where:{studentId:id,problemId:algoKey}});
+    assert.ok((await html('/algo?item='+algoKey)).includes('data-attempt-id="'+attempt.id+'"'));
+    await json(content,{...algo,data:{...algo.data,xp:23,hidden:[{args:[secret],expected:'changed'}]}});
+    assert.equal((await json('/api/student/algo',solve,cookie)).status,'Wrong Answer');
+    assert.equal((await db.algoAttempt.findUniqueOrThrow({where:{id:attempt.id}})).status,'Accepted');
+    assert.equal((await db.algoSolve.findFirstOrThrow({where:{studentId:id,problemId:algoKey}})).xp,17);
+  }finally{
+    await db.gameContent.deleteMany({where:{key:{in:[typingKey,algoKey,dailyKey]}}});
+    if(cookie)await send('/api/auth/logout',{},{cookie});
+    if(id)assert.equal((await send('/api/crm/students',{id},{cookie:admin,method:'DELETE'})).status,200);
+  }
+});
+
+test('Admin gamification and Student share rewards, XP and monthly rankings after Shop spending', {timeout:120_000}, async()=>{
+  const {getPrisma}=await import('../lib/db.ts');
+  const {randomUUID}=await import('node:crypto');
+  const {getGamificationOverview,getCoinHistory,getXpHistory}=await import('../lib/gamification.ts');
+  const {getMonth}=await import('../lib/gamification-rules.ts');
+  const {correctDailyAnswer}=await import('../lib/daily-practice.ts');
+  const db=getPrisma(),refs={},objects=[];
+  const tag='RewardAdmin'+stamp,password='Reward-test.52A',month=getMonth(undefined,today);
+  async function write(path,data,cookie=admin,status=200){
+    const response=await send(path,data,{cookie});
+    const raw=await response.text();
+    assert.equal(response.status,status,raw.slice(0,400));
+    return raw?JSON.parse(raw):null;
+  }
+  async function html(path,cookie=admin){
+    const response=await page(path,cookie);
+    assert.equal(response.status,200,path);
+    return (await response.text()).replace(/<!--.*?-->/g,'').replaceAll('&amp;','&');
+  }
+  const view=(section,params={})=>'/gamification?'+new URLSearchParams({view:section,student:refs.student,...params});
+  const ranking=(mode,scope,selected=month.month)=>view('ranking',{mode,scope,period:'month',month:selected});
+  async function snapshot(learner,wallet,xp,earned){
+    const [main,profile,student,game]=await Promise.all([
+      html(view('coins')),html('/student/profile',learner),
+      html('/students?'+new URLSearchParams({profile:refs.student,tab:'rewards'})),
+      getGamificationOverview(refs.student),
+    ]);
+    assert.ok(main.includes('data-admin-coin="'+wallet+'"')&&main.includes('data-admin-xp="'+xp+'"')&&main.includes('data-admin-earned="'+earned+'"'));
+    assert.ok(profile.includes('data-header-coin="'+wallet+'"')&&profile.includes('data-header-xp="'+xp+'"'));
+    assert.ok(profile.includes('data-profile-coin="'+wallet+'"')&&profile.includes('data-profile-xp="'+xp+'"'));
+    assert.ok(student.includes('Coin va XP tafsilotlari'));
+    assert.deepEqual([game.wallet.balance,game.xp,game.wallet.earned],[wallet,xp,earned]);
+    return main;
+  }
+  try{
+    const teacherName='reward.teacher.'+stamp,studentName='reward.student.'+stamp;
+    refs.teacher=(await write('/api/crm/teachers',{data:{firstName:tag,lastName:'Ustoz',phone:'+998901234567',email:'',specialty:'Python',
+      username:teacherName,password}},admin,201)).id;
+    refs.student=(await write('/api/crm/students',{data:{firstName:tag,lastName:'Student',parentId:'parent-0',phone:'',
+      username:studentName,password}},admin,201)).id;
+    const [mentor,learner]=await Promise.all([login(teacherName,password,'/teacher/dashboard'),login(studentName,password,'/student/dashboard')]);
+    const course=await db.course.findFirstOrThrow({select:{id:true}});
+    refs.branch=(await db.branch.create({data:{name:tag+' Filial'}})).id;
+    refs.group=(await db.group.create({data:{name:tag+' Guruh',teacherId:refs.teacher,courseId:course.id,
+      branchId:refs.branch,capacity:3,schedule:'Dushanba 16:00'}})).id;
+    refs.enrollment=(await write('/api/crm/enrollments',{data:{studentId:refs.student,groupId:refs.group,joinedAt:today}},admin,201)).id;
+    objects.push(refs.enrollment,refs.group);
+    await write('/api/teacher/classroom',{action:'homework',groupId:refs.group,title:tag+' Topshiriq',instructions:'Coin sinovi.',
+      dueDate:today,maxCoins:20},mentor);
+    refs.task=(await db.homework.findFirstOrThrow({where:{groupId:refs.group}})).id;
+    objects.push(refs.task);
+    await write('/api/student/learning',{action:'homework',homeworkId:refs.task,content:'Sinov',url:'https://example.org/reward-admin'},learner);
+    objects.push((await db.homeworkAttempt.findFirstOrThrow({where:{homeworkId:refs.task}})).id);
+    const review={action:'review',groupId:refs.group,enrollmentId:refs.enrollment,homeworkId:refs.task,grade:95,coins:20,feedback:'Coin mukofoti'};
+    await write('/api/teacher/classroom',review,mentor);
+    const original=(await getCoinHistory(refs.student,month.start,month.end)).find(row=>row.source==='homework');
+    assert.equal(original?.amount,20);
+    await snapshot(learner,20,20,20);
+    await write('/api/teacher/classroom',{...review,coins:15},mentor);
+    const updated=(await getCoinHistory(refs.student,month.start,month.end)).filter(row=>row.source==='homework');
+    assert.equal(updated.length,1);
+    assert.equal(updated[0].id,original.id);
+    assert.equal(updated[0].amount,15);
+    const detailUrl='/submissions?'+new URLSearchParams({task:refs.task,enrollment:refs.enrollment});
+    const history=await snapshot(learner,15,20,15);
+    assert.ok(history.includes('data-reward-source="homework" data-reward-amount="15"')&&history.includes('href="'+detailUrl+'"'));
+    assert.ok((await html(detailUrl)).includes('data-submission-coins="15"'));
+    assert.ok((await html('/student/coins',learner)).includes('+15 Coin'));
+    const xp=(await getXpHistory(refs.student,month.start,month.end)).filter(row=>row.source==='homework');
+    assert.equal(xp.length,1);
+    assert.equal(xp[0].amount,20);
+    assert.ok((await html(view('xp'))).includes('href="'+detailUrl+'"'));
+
+    refs.product=(await db.rewardProduct.create({data:{name:tag+' Do‘kon',description:'Sinov',price:7,
+      tone:'',category:'PHYSICAL',stock:1}})).id;
+    objects.push(refs.product);
+    const purchase=await write('/api/student/shop',{action:'purchase',productId:refs.product,price:7,requestId:randomUUID()},learner);
+    refs.order=purchase.orderId;objects.push(refs.order);
+    const after=await snapshot(learner,8,20,15);
+    assert.ok(after.includes('data-reward-source="purchase" data-reward-amount="-7"')&&after.includes('/mars-shop?order='+refs.order));
+    const groupScope='group:'+refs.group,branchScope='branch:'+refs.branch;
+    assert.ok((await html(ranking('coins',groupScope))).includes('data-ranked-student="'+refs.student+'" data-rank-score="15"'));
+    assert.ok((await html(ranking('coins',branchScope))).includes('data-ranked-student="'+refs.student+'" data-rank-score="15"'));
+    assert.ok((await html(ranking('xp',branchScope))).includes('data-ranked-student="'+refs.student+'" data-rank-score="20"'));
+    assert.ok(!(await html(ranking('coins',groupScope,month.prev))).includes('data-ranked-student="'+refs.student+'"'));
+    const studentRanking=await html('/student/ranking?'+new URLSearchParams({mode:'coins',scope:groupScope,month:month.month}),learner);
+    assert.ok(studentRanking.includes('15 Coin')&&studentRanking.includes(tag));
+
+    for(let slot=0;slot<3;slot++){
+      const answer=[0,1,2].find(choice=>correctDailyAnswer(today,slot,choice));
+      await write('/api/student/gamification',{action:'practice',date:today,slot,answer},learner);
+    }
+    await snapshot(learner,13,35,20);
+    assert.ok((await html(view('daily'))).includes('3 / 3'));
+    assert.ok((await html(view('streak'))).includes('1 kun'));
+    assert.ok((await html(view('level'))).includes('35 XP'));
+    const achievements=await html(view('achievements'));
+    assert.ok(achievements.includes('Bronza')&&achievements.includes('20 / 100'));
+    const blocked=await page(view('coins'),learner);
+    assert.equal(blocked.status,307);
+  }finally{
+    const ids=(await db.notificationEvent.findMany({where:{objectId:{in:objects}},select:{id:true}})).map(row=>row.id);
+    await db.notification.deleteMany({where:{eventId:{in:ids}}});
+    await db.notificationEvent.deleteMany({where:{id:{in:ids}}});
+    if(refs.task){
+      await db.homeworkSubmission.deleteMany({where:{homeworkId:refs.task}});
+      await db.homework.deleteMany({where:{id:refs.task}});
+    }
+    if(refs.enrollment)await db.enrollment.deleteMany({where:{id:refs.enrollment}});
+    if(refs.group)await db.group.deleteMany({where:{id:refs.group}});
+    if(refs.branch)await db.branch.deleteMany({where:{id:refs.branch}});
+    if(refs.student)await db.student.deleteMany({where:{id:refs.student}});
+    if(refs.product)await db.rewardProduct.deleteMany({where:{id:refs.product}});
+    if(refs.teacher)await db.teacher.deleteMany({where:{id:refs.teacher}});
   }
 });
 
@@ -1876,39 +2219,53 @@ test('Student services isolate private files and mail, show real payments and ge
   }
 });
 
-test('Notification SSE delivers committed module events, isolates accounts and resumes missed notifications', {timeout:100_000}, async()=>{
+test('Notification SSE delivers committed module events, isolates accounts and resumes missed notifications', {timeout:150_000}, async()=>{
   const {getPrisma}=await import('../lib/db.ts');
   const {setTimeout:delay}=await import('node:timers/promises');
   const {randomUUID}=await import('node:crypto');
   const {localInput}=await import('../lib/community-rules.ts');
   const {shiftDay}=await import('../lib/gamification-rules.ts');
+  const {getGamificationOverview}=await import('../lib/gamification.ts');
   const db=getPrisma(), ids=[], users=[], sessions=[], streams=[], objects=[];
   const tag='Realtime test '+stamp,password='Notice-test.42';
-  let teacher,group,enrollment,product,homework,invoice,event,contest,post;
+  let teacher,group,enrollment,product,homework,invoice,event,contest,post,branch,lesson,certificate;
   async function mutate(path,body,cookie,status=200,method='POST'){
     const response=await send(path,body,{cookie,method});
     const raw=await response.text();
     assert.equal(response.status,status,raw.slice(0,350));
     return raw?JSON.parse(raw):null;
   }
+  async function adminPage(path){
+    const response=await page(path,admin);
+    assert.equal(response.status,200,path);
+    return (await response.text()).replace(/<!--.*?-->/g,'');
+  }
   async function connect(cookie,cursor){
     const controller=new AbortController();streams.push(controller);
-    const headers={Cookie:cookie,Accept:'text/event-stream',...(cursor?{'Last-Event-ID':cursor}:{})};
-    const response=await fetch(base+'/api/notifications/stream',{headers,signal:controller.signal});
-    assert.equal(response.status,200);
-    assert.match(response.headers.get('content-type'),/text\/event-stream/);
     const history=[];
     let last=cursor??'0';
+    const open=async resume=>{
+      const headers={Cookie:cookie,Accept:'text/event-stream',...(resume?{'Last-Event-ID':resume}:{})};
+      const response=await fetch(base+'/api/notifications/stream',{headers,signal:controller.signal});
+      assert.equal(response.status,200);
+      assert.match(response.headers.get('content-type'),/text\/event-stream/);
+      return response;
+    };
+    let response=await open(cursor);
     const listen=(async()=>{
-      let buffer='';
-      for await(const chunk of response.body.pipeThrough(new TextDecoderStream())){
-        buffer+=chunk;
-        let stop;
-        while((stop=buffer.indexOf('\n\n'))!==-1){
-          const frame=buffer.slice(0,stop);buffer=buffer.slice(stop+2);
-          const line=frame.split('\n').find(value=>value.startsWith('data: '));
-          if(line){const data=JSON.parse(line.slice(6));history.push(data);last=data.cursor;}
+      while(!controller.signal.aborted){
+        let buffer='';
+        for await(const chunk of response.body.pipeThrough(new TextDecoderStream())){
+          buffer+=chunk;
+          let stop;
+          while((stop=buffer.indexOf('\n\n'))!==-1){
+            const frame=buffer.slice(0,stop);buffer=buffer.slice(stop+2);
+            const line=frame.split('\n').find(value=>value.startsWith('data: '));
+            if(line){const data=JSON.parse(line.slice(6));history.push(data);last=data.cursor;}
+          }
         }
+        if(controller.signal.aborted)break;
+        response=await open(last);
       }
     })().catch(error=>{if(!controller.signal.aborted)throw error;});
     listen.catch(()=>undefined);
@@ -1936,7 +2293,8 @@ test('Notification SSE delivers committed module events, isolates accounts and r
     const [first,second]=sessions;
     for(const studentId of ids)users.push(await db.user.findUniqueOrThrow({where:{studentId},select:{id:true}}));
     const course=await db.course.findFirstOrThrow({select:{id:true}});
-    group=await db.group.create({data:{name:tag,teacherId:teacher,courseId:course.id,capacity:5,schedule:'Sinov'}});
+    branch=await db.branch.create({data:{name:tag+' filial'}});
+    group=await db.group.create({data:{name:tag,teacherId:teacher,courseId:course.id,branchId:branch.id,capacity:5,schedule:'Sinov'}});
     enrollment=await db.enrollment.create({data:{studentId:ids[0],groupId:group.id,joinedAt:'2020-01-01'}});
     objects.push(enrollment.id,group.id);
     const a=await connect(first), b=await connect(second), t=await connect(mentor);
@@ -1968,19 +2326,79 @@ test('Notification SSE delivers committed module events, isolates accounts and r
     await b.until(has('reply',reply.id));
 
     const savedCursor=a.cursor();a.stop();
+    await mutate('/api/teacher/classroom',{action:'lesson',groupId:group.id,date:today,title:tag+' Material',
+      notes:'Loyiha hujjati https://example.com/materials'},mentor);
+    lesson=await db.lesson.findFirstOrThrow({where:{groupId:group.id}});
+    objects.push(lesson.id);
     await mutate('/api/teacher/classroom',{action:'homework',groupId:group.id,title:'Realtime topshiriq',
-      instructions:'Notification Service sinovi.',dueDate:today,maxCoins:20},mentor);
+      instructions:'Notification Service sinovi.',dueDate:today,maxCoins:20,kind:'PROJECT',lessonId:lesson.id},mentor);
     homework=await db.homework.findFirstOrThrow({where:{groupId:group.id}});objects.push(homework.id);
     // Reconnection is a new authenticated HTTP stream using the prior stream cursor.
     const resumed=await connect(first,savedCursor);
     await resumed.until(state=>state.changes.find(item=>item.kind==='homework'&&item.href?.includes(homework.id)));
+    const scope={branch:branch.id,course:course.id,group:group.id,teacher,from:today,to:today};
+    const missing=await adminPage('/assignments?'+new URLSearchParams({...scope,kind:'PROJECT',status:'MISSING'}));
+    assert.ok(missing.includes('data-assignment="'+homework.id+'"'));
+    const task=await adminPage('/assignments?item='+homework.id);
+    assert.ok(task.includes('Notification Service sinovi.')&&task.includes('https://example.com/materials')&&task.includes('data-work-status="MISSING"'));
+    const materials=await adminPage('/materials?'+new URLSearchParams({...scope,q:tag+' Material'}));
+    assert.ok(materials.includes('/materials?item='+lesson.id));
     await mutate('/api/student/learning',{action:'homework',homeworkId:homework.id,content:'Sinov',url:'https://example.com/realtime'},first);
     const attempt=await db.homeworkAttempt.findFirstOrThrow({where:{homeworkId:homework.id}});objects.push(attempt.id);
     await t.until(has('homework_submission',homework.id));
     await mutate('/api/teacher/classroom',{action:'review',groupId:group.id,enrollmentId:enrollment.id,homeworkId:homework.id,
-      grade:91,coins:15,feedback:'Realtime baho izohi'},mentor);
+      grade:48,coins:0,decision:'RETURNED',feedback:'Birinchi urinishni to‘ldiring'},mentor);
     await resumed.until(has('grade',attempt.id));
+    const upload=await fetch(base+'/api/student/learning',{method:'PUT',headers:{Cookie:first,Origin:base,
+      'Content-Type':'application/octet-stream','X-Homework-Upload':Buffer.from(JSON.stringify({homeworkId:homework.id,
+        fileName:'realtime-portfolio.txt',content:'Ikkinchi urinish'})).toString('base64')},body:'Teacher reviewed file'});
+    assert.equal(upload.status,200,await upload.text());
+    const finalAttempt=await db.homeworkAttempt.findFirstOrThrow({where:{homeworkId:homework.id,number:2}});
+    objects.push(finalAttempt.id);
+    await mutate('/api/teacher/classroom',{action:'review',groupId:group.id,enrollmentId:enrollment.id,homeworkId:homework.id,
+      attemptNumber:2,grade:91,coins:15,feedback:'Realtime baho izohi'},mentor);
+    await resumed.until(has('grade',finalAttempt.id));
     await resumed.until(state=>[...state.changes,...state.items].find(item=>item.kind==='coin'&&item.body.includes('+15 Coin')));
+    const update={action:'review',groupId:group.id,enrollmentId:enrollment.id,homeworkId:homework.id,
+      attemptNumber:2,grade:86,coins:12,feedback:'Yangilangan ustoz izohi'};
+    await mutate('/api/teacher/classroom',update,mentor);
+    await resumed.until(state=>[...state.changes,...state.items].find(item=>item.kind==='grade'&&item.body.includes('86 ball')));
+    await resumed.until(state=>[...state.changes,...state.items].find(item=>item.kind==='coin'&&item.body.includes('-3 Coin')));
+    await mutate('/api/teacher/classroom',update,mentor);
+    assert.equal((await getGamificationOverview(ids[0])).wallet.balance,12);
+    assert.equal(await db.notificationEvent.count({where:{objectId:finalAttempt.id,kind:'coin'}}),2);
+    const submitted=await adminPage('/submissions?'+new URLSearchParams({...scope,status:'ACCEPTED'}));
+    assert.ok(submitted.includes('Realtime topshiriq'));
+    const detail=await adminPage('/submissions?'+new URLSearchParams({task:homework.id,enrollment:enrollment.id}));
+    assert.ok(detail.includes('data-submission-grade="86"')&&detail.includes('data-submission-coins="12"'));
+    assert.ok(detail.includes('data-attempt="1"')&&detail.includes('data-attempt="2"')&&detail.includes('Yangilangan ustoz izohi'));
+    assert.ok(detail.includes('https://example.com/realtime')&&detail.includes('realtime-portfolio.txt'));
+    assert.equal(await (await page('/api/homework/files/'+finalAttempt.id,admin)).text(),'Teacher reviewed file');
+    const profile=await adminPage('/students?'+new URLSearchParams({profile:ids[0],tab:'portfolio'}));
+    assert.ok(profile.includes('Realtime topshiriq')&&profile.includes('Qabul qilingan loyiha ishi'));
+    const disk=await db.studentDiskFile.create({data:{studentId:ids[0],name:'private-realtime.txt',size:1,data:Buffer.from('x')}});
+    assert.equal((await page('/api/student/work/files/'+disk.id,admin)).status,403);
+    assert.equal((await page('/api/student/work/files/'+disk.id,mentor)).status,403);
+    assert.equal((await page('/api/student/work/files/'+disk.id,second)).status,404);
+
+    const certificateInput={action:'issue',courseId:course.id,studentId:ids[0],title:tag+' Kurs sertifikati',verificationUrl:''};
+    await mutate('/api/admin/certificates',certificateInput,mentor,403);
+    await mutate('/api/admin/certificates',{...certificateInput,studentId:ids[1]},admin,409);
+    certificate=await mutate('/api/admin/certificates',certificateInput,admin,201);
+    objects.push(certificate.id);
+    await mutate('/api/admin/certificates',certificateInput,admin,409);
+    await resumed.until(state=>[...state.changes,...state.items].find(item=>item.kind==='certificate'&&item.body.includes(certificateInput.title)));
+    const studentProfile=await (await page('/student/profile',first)).text();
+    const certificatePath='/student/certificates/'+certificate.id;
+    assert.ok(studentProfile.includes('href="'+certificatePath+'"'));
+    assert.equal((await page(certificatePath,first)).status,200);
+    assert.equal((await page(certificatePath,second)).status,404);
+    const editedTitle=tag+' Yangilangan sertifikat';
+    await mutate('/api/admin/certificates',{action:'edit',id:certificate.id,title:editedTitle,verificationUrl:''},admin);
+    assert.ok((await adminPage('/certificates?item='+certificate.id)).includes(editedTitle));
+    await mutate('/api/admin/certificates',{action:'revoke',id:certificate.id},admin);
+    await resumed.until(state=>[...state.changes,...state.items].find(item=>item.kind==='certificate_revoked'&&item.body.includes(editedTitle)));
+    assert.equal((await page(certificatePath,first)).status,404);
     await assert.rejects(db.$transaction(async tx=>{
       await tx.lessonCoin.create({data:{enrollmentId:enrollment.id,date:today,amount:99}});
       throw Error('rollback-test');
@@ -2033,8 +2451,10 @@ test('Notification SSE delivers committed module events, isolates accounts and r
     if(invoice){await db.payment.deleteMany({where:{invoiceId:invoice}});await db.invoice.deleteMany({where:{id:invoice}});}
     if(post)await db.communityPost.deleteMany({where:{id:post}});
     if(homework){await db.homeworkSubmission.deleteMany({where:{homeworkId:homework.id}});await db.homework.deleteMany({where:{id:homework.id}});}
+    if(lesson)await db.lesson.deleteMany({where:{id:lesson.id}});
     if(enrollment){await db.lessonCoin.deleteMany({where:{enrollmentId:enrollment.id}});await db.enrollment.deleteMany({where:{id:enrollment.id}});}
     if(group)await db.group.deleteMany({where:{id:group.id}});
+    if(branch)await db.branch.deleteMany({where:{id:branch.id}});
     await db.student.deleteMany({where:{id:{in:ids}}});
     if(product)await db.rewardProduct.deleteMany({where:{id:product.id}});
     if(teacher)await db.teacher.deleteMany({where:{id:teacher}});

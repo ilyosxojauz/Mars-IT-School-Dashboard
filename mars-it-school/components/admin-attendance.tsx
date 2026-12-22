@@ -21,6 +21,7 @@ export async function AttendanceRoster({groupId,date,formTarget,embedded=false}:
     enrollmentRecords:{where:activeEnrollments(date),orderBy:[{student:{lastName:'asc'}},{student:{firstName:'asc'}},{id:'asc'}],select:{
       id:true,student:{select:{id:true,firstName:true,lastName:true}},
       attendanceRecords:{where:{date},select:{id:true,status:true}},
+      lessonCoins:{where:{date},select:{amount:true}},
     }},
   }});
   if(!group)notFound();
@@ -44,13 +45,14 @@ export async function AttendanceRoster({groupId,date,formTarget,embedded=false}:
       <span className="badge">{missing} nafar hali belgilanmagan</span>
     </div>
     {roster.length?<div className="table-scroll"><table>
-      <thead><tr><th>O‘quvchi</th><th>Holat</th><th>Amallar</th></tr></thead>
+      <thead><tr><th>O‘quvchi</th><th>Holat</th><th>Dars uchun Coin</th><th>Amallar</th></tr></thead>
       <tbody>{roster.map(record=>{
         const mark=record.attendanceRecords[0];
         const status=mark?.status??'NONE';
-        return <tr key={record.id} data-enrollment={record.id} data-attendance={status}>
+        return <tr key={record.id} id={'enrollment-'+record.id} className={education.target} data-enrollment={record.id} data-attendance={status}>
           <td><Link className={styles.tableLink} href={personHref('students',record.student.id,{tab:'attendance',...(mark?{item:mark.id}:{})})}>{nameOf(record.student)}</Link></td>
           <td><span className={'badge '+status}>{statusLabels[status]??'Hali belgilanmagan'}</span></td>
+          <td data-lesson-coins={record.lessonCoins[0]?.amount}>{record.lessonCoins[0]?.amount??'—'}</td>
           <td>{date<=today()?<SaveForm endpoint="/api/admin/classroom" action="attendance" context={{groupId,enrollmentId:record.id,date}}
             className={education.attendanceForm}>
             <button className="secondary-button" name="status" value="PRESENT" aria-pressed={status==='PRESENT'}>Bor</button>

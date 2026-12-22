@@ -7,12 +7,15 @@ import { getMonth } from '@/lib/gamification-rules';
 import { homeworkDownload,homeworkStatus,homeworkStatusLabels } from '@/lib/homework-shared';
 import { currentlyEnrolled,nameOf,personHref,type PeopleQuery,type studentPerson } from '@/lib/admin-people';
 import { statuses,uzMoney } from '@/lib/entities';
+import { portfolio } from '@/lib/student-work';
+import { adminRewardsHref,rewardSourceHref } from '@/lib/admin-rewards-links';
+import { trackingHref } from './education-tracking';
 import people from './people.module.css';
 import styles from './admin.module.css';
 
 export const studentTabs={
   overview:'Umumiy ma’lumot',parent:'Ota-ona',groups:'Kurs va guruhlar',attendance:'Davomat',
-  homework:'Topshiriqlar',payments:'To‘lovlar',rewards:'Coin va XP',certificates:'Sertifikatlar',
+  homework:'Topshiriqlar',portfolio:'Portfolio',payments:'To‘lovlar',rewards:'Coin va XP',certificates:'Sertifikatlar',
 } as const;
 export type StudentTab=keyof typeof studentTabs;
 type Student=NonNullable<Awaited<ReturnType<typeof studentPerson>>>;
@@ -22,8 +25,8 @@ function external(raw:string|null){
   if(!raw)return undefined;
   try{const url=new URL(raw);return url.protocol==='https:'||url.protocol==='http:'?url.href:undefined;}catch{return undefined;}
 }
-function Relation({section,id,children}:{section:'groups'|'courses'|'teachers';id:string;children:ReactNode}){
-  return <Link href={personHref(section,id)} className={styles.tableLink}>{children}</Link>;
+function Relation({section,id,children,query}:{section:'groups'|'courses'|'teachers';id:string;children:ReactNode;query?:Record<string,string>}){
+  return <Link href={personHref(section,id,query)} className={styles.tableLink}>{children}</Link>;
 }
 function Table({head,children}:{head:string[];children:ReactNode}){
   return <div className="table-scroll"><table><thead><tr>{head.map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead>
@@ -50,7 +53,7 @@ export async function StudentRecordTab({student,tab,query,date}:{
       {student.enrollmentRecords.map(enrollment=>{
         const group=enrollment.group;
         return <tr key={enrollment.id} data-enrollment={enrollment.id}>
-          <td><Relation section="courses" id={group.course.id}>{group.course.name}</Relation></td>
+          <td><Relation section="courses" id={group.course.id} query={{group:group.id}}>{group.course.name}</Relation></td>
           <td><Relation section="groups" id={group.id}>{group.name}</Relation></td>
           <td>{group.branch?.name??'—'}</td><td><Relation section="teachers" id={group.teacher.id}>{nameOf(group.teacher)}</Relation></td>
           <td>{group.schedule}</td><td>{enrollment.joinedAt}{enrollment.leftAt&&' – '+enrollment.leftAt}</td>
@@ -85,7 +88,9 @@ export async function StudentRecordTab({student,tab,query,date}:{
       submissions:{where:{enrollment:{studentId}},select:{feedback:true,coins:true,attempts:{orderBy:{number:'desc'},
         select:{id:true,number:true,content:true,url:true,submittedAt:true,grade:true,status:true,file:{select:{name:true}}}}}},
     }}):null;
-    return rows.length?<><Table head={['Topshiriq','Turi','Guruh','Muddat','Holat','Baho']}>
+    return <><div className="panel-header"><h2>Topshiriqlar</h2>
+      <Link className="secondary-button" href={trackingHref('submissions',{student:studentId})}>Topshirilgan ishlar</Link></div>
+      {rows.length?<><Table head={['Topshiriq','Turi','Guruh','Muddat','Holat','Baho']}>
       {rows.map(row=>{
         const submission=row.submissions[0];
         return <tr key={row.id}><td>{recordLink(row.id,row.title)}</td><td>{homeworkKindLabels[row.kind]}</td>
@@ -107,7 +112,25 @@ export async function StudentRecordTab({student,tab,query,date}:{
             {attempt.file&&<p><a className={styles.tableLink} href={homeworkDownload(attempt.id)}>{attempt.file.name}</a></p>}
           </li>;
         })}</ul></div>}
-    </DataDetail>}</>:<p className="empty">Topshiriqlar hali yo‘q.</p>;
+    </DataDetail>}</>:<p className="empty">Topshiriqlar hali yo‘q.</p>}</>;
+  }
+  if(tab==='portfolio'){
+    const {manual,approved,hack}=await portfolio(studentId);
+    const projects=[
+      ...manual.map(row=>({id:row.id,title:row.title,detail:row.description,url:external(row.url),kind:'Portfolio loyihasi',score:null,submission:null})),
+      ...approved.map(row=>({id:row.homework.id,title:row.homework.title,detail:row.homework.group.name,url:external(row.url),
+        kind:'Qabul qilingan loyiha ishi',score:row.grade,
+        submission:trackingHref('submissions',{task:row.homework.id,enrollment:row.enrollmentId})})),
+      ...hack.map(row=>({id:row.id,title:row.title,detail:row.contest.title,url:external(row.github),kind:'Xakaton loyihasi',score:row.score,submission:null})),
+    ];
+    return <><div className="panel-header"><h2>Portfolio</h2></div>
+      {projects.length?<Table head={['Loyiha','Manba','Baho','Havola']}>{projects.map(project=><tr key={project.kind+project.id}>
+        <td>{project.submission?<Link className={styles.tableLink} href={project.submission}>{project.title}</Link>:project.title}
+          {project.detail&&<p className={people.small}>{project.detail}</p>}</td>
+        <td>{project.kind}</td><td>{project.score??'—'}</td>
+        <td>{project.url?<a className={styles.tableLink} href={project.url} target="_blank" rel="noopener noreferrer">Loyihani ochish</a>:'—'}</td>
+      </tr>)}</Table>:<p className="empty">Portfolio loyihalari yo‘q.</p>}
+    </>;
   }
   if(tab==='payments'){
     const rows=await db.invoice.findMany({where:{enrollment:{studentId}},orderBy:[{period:'desc'},{id:'asc'}],select:{
@@ -117,7 +140,9 @@ export async function StudentRecordTab({student,tab,query,date}:{
     const chosen=rows.find(row=>row.id===item||row.paymentRecords.some(payment=>payment.id===item));
     const confirmed=(row:(typeof rows)[number])=>row.paymentRecords.filter(payment=>payment.status==='CONFIRMED')
       .reduce((sum,payment)=>sum+BigInt(payment.amount.toFixed(0)),0n);
-    return rows.length?<><Table head={['Hisob oyi','Guruh','Hisob summasi','To‘langan','Qoldiq','Muddat']}>
+    return <><div className="panel-header"><h2>Hisoblar va to‘lovlar</h2><Link className="secondary-button"
+      href={'/payments?'+new URLSearchParams({student:studentId})}>O‘quvchi moliyasi</Link></div>
+      {rows.length?<><Table head={['Hisob oyi','Guruh','Hisob summasi','To‘langan','Qoldiq','Muddat']}>
       {rows.map(row=><tr key={row.id}><td>{recordLink(row.id,row.period)}</td>
         <td><Relation section="groups" id={row.enrollment.group.id}>{row.enrollment.group.name}</Relation></td>
         <td>{uzMoney(BigInt(row.amountDue.toFixed(0)))}</td><td>{uzMoney(confirmed(row))}</td>
@@ -134,17 +159,20 @@ export async function StudentRecordTab({student,tab,query,date}:{
       {chosen&&<DataDetail title="Hisob-faktura tafsiloti" values={[
         ['Hisob oyi',chosen.period],['Muddat',chosen.dueDate],['Guruh',chosen.enrollment.group.name],
         ['Summa',uzMoney(BigInt(chosen.amountDue.toFixed(0)))],['Tasdiqlangan to‘lovlar',uzMoney(confirmed(chosen))],
+        ['Moliya',<Link className={styles.tableLink} href={'/payments?'+new URLSearchParams({invoice:chosen.id})}>Hisobni boshqarish</Link>],
         ...chosen.paymentRecords.filter(payment=>payment.id===item).flatMap(payment=>[
           ['To‘lov sanasi',payment.paidAt],['Usul',statuses[payment.method]],['Holat',statuses[payment.status]],
         ] as [string,ReactNode][]),
       ]}/>}
-    </>:<p className="empty">Hisob-faktura va to‘lovlar yo‘q.</p>;
+    </>:<p className="empty">Hisob-faktura va to‘lovlar yo‘q.</p>}</>;
   }
   if(tab==='rewards'){
     const month=getMonth(typeof query.month==='string'?query.month:undefined,date);
     const [overview,history]=await Promise.all([getGamificationOverview(studentId),getCoinHistory(studentId,month.start,month.end)]);
     const selected=history.find(row=>row.id===item);
     return <>
+      <div className="panel-header"><h2>Coin va XP</h2><Link className="secondary-button"
+        href={adminRewardsHref({student:studentId,month:month.month})}>Coin va XP tafsilotlari</Link></div>
       <div className={people.detail}>
         <div className={people.cardGrid}>
           <div><span>Coin balansi</span><h2>{overview.wallet.balance}</h2></div>
@@ -158,7 +186,8 @@ export async function StudentRecordTab({student,tab,query,date}:{
         </form>
       </div>
       {history.length?<Table head={['Sana','Sabab','Guruh','Coin']}>{history.map(row=><tr key={row.id}>
-        <td>{row.date}</td><td>{recordLink(row.id,row.reason,{month:month.month})}</td><td>{row.group??'—'}</td>
+        <td>{row.date}</td><td><Link className={styles.tableLink}
+          href={rewardSourceHref(row,studentId,'coins',month.month)}>{row.reason}</Link></td><td>{row.group??'—'}</td>
         <td>{row.amount>0?'+':''}{row.amount}</td>
       </tr>)}</Table>:<p className="empty">Tanlangan oyda Coin harakati yo‘q.</p>}
       {selected&&<DataDetail title="Coin harakati" values={[
@@ -169,12 +198,15 @@ export async function StudentRecordTab({student,tab,query,date}:{
   const certificates=await db.studentCertificate.findMany({where:{studentId},orderBy:[{issuedAt:'desc'},{id:'asc'}]});
   const selected=certificates.find(row=>row.id===item);
   const verification=selected&&!selected.revokedAt?external(selected.verificationUrl):undefined;
-  return certificates.length?<><Table head={['Sertifikat','Berilgan sana','Holat']}>
-    {certificates.map(row=><tr key={row.id}><td>{recordLink(row.id,row.title)}</td>
+  return <><div className="panel-header"><h2>Sertifikatlar</h2><Link className="secondary-button"
+    href={'/certificates?'+new URLSearchParams({student:studentId})}>Boshqarish</Link></div>
+    {certificates.length?<><Table head={['Sertifikat','Berilgan sana','Holat']}>
+    {certificates.map(row=><tr key={row.id}><td>{row.courseId?<Link className={styles.tableLink}
+      href={'/certificates?item='+encodeURIComponent(row.id)}>{row.title}</Link>:recordLink(row.id,row.title)}</td>
       <td>{localDate.format(row.issuedAt)}</td><td>{row.revokedAt?'Bekor qilingan':'Amalda'}</td></tr>)}
   </Table>{selected&&<DataDetail title={selected.title} values={[
     ['Berilgan sana',localDate.format(selected.issuedAt)],['Holat',selected.revokedAt?'Bekor qilingan':'Amalda'],
     ...(selected.revokedAt?[['Bekor qilingan sana',localDate.format(selected.revokedAt)] as [string,ReactNode]]:[]),
   ]}>{verification&&<a className={styles.tableLink} href={verification} target="_blank" rel="noopener noreferrer">Sertifikatni tekshirish</a>}</DataDetail>}</>:
-    <p className="empty">Sertifikatlar hali berilmagan.</p>;
+    <p className="empty">Sertifikatlar hali berilmagan.</p>}</>;
 }

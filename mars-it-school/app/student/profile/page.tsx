@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { ArrowRight, Award, BookOpen, CalendarCheck, ClipboardCheck, Coins, Flame, GraduationCap, History, Medal, PencilLine, Trophy, Zap } from 'lucide-react';
 import { AuthForm } from '@/components/auth-form';
 import { getPrisma } from '@/lib/db';
-import { achievementTiers } from '@/lib/gamification-rules';
+import { achievementProgress } from '@/lib/gamification-rules';
 import { today } from '@/lib/entities';
 import { getSchoolSettings } from '@/lib/settings';
 import { groupRankings, profileActivity, studentGroups } from '@/lib/student-profile';
@@ -30,13 +30,11 @@ export default async function StudentProfilePage() {
   const student = await getStudentAccount();
   const date = today();
   const db = getPrisma();
-  const [profile, game, groups, activity, settings, attendanceTotal, homework, exams, certificates, purchased] = await Promise.all([
+  const [profile, game, groups, activity, settings, attendanceTotal, certificates, purchased] = await Promise.all([
     db.studentProfile.findUnique({ where: { studentId: student.id },
       select: { bio: true, avatar: true, photo: { select: { updatedAt: true } } } }),
     getStudentGame(student.id), studentGroups(student.id), profileActivity(student.id), getSchoolSettings(),
     db.attendance.count({ where: { enrollment: { studentId: student.id }, date: { lte: date }, status: { in: ['PRESENT', 'LATE', 'ABSENT'] } } }),
-    db.homeworkSubmission.count({ where: { enrollment: { studentId: student.id }, homework: { kind: 'HOMEWORK' }, status: 'ACCEPTED' } }),
-    db.homeworkSubmission.count({ where: { enrollment: { studentId: student.id }, homework: { kind: 'TEST' }, status: 'ACCEPTED', grade: { gte: 60 } } }),
     db.studentCertificate.findMany({ where: { studentId: student.id,revokedAt:null }, orderBy: [{ issuedAt: 'desc' }, { id: 'asc' }] }),
     db.coinPurchase.findMany({ where: { studentId: student.id,status:'FULFILLED',category:{in:['DECOR','CLOTHING','ACCESSORY']} }, select: { product: { select: { tone: true } } } }),
   ]);
@@ -45,15 +43,8 @@ export default async function StudentProfilePage() {
   const avatar = readAvatar(profile?.avatar, game.avatarTone);
   const name = `${student.firstName} ${student.lastName}`;
   const attendance = attendanceTotal ? Math.round(game.attendance * 100 / attendanceTotal) : null;
-  const achievements = [
-    { name: 'Davomat', icon: CalendarCheck, value: game.attendance, tiers: achievementTiers.attendance, unit: 'qatnashilgan dars' },
-    { name: 'Uyga vazifa', icon: ClipboardCheck, value: homework, tiers: achievementTiers.homework, unit: 'qabul qilingan ish' },
-    { name: 'Imtihon', icon: GraduationCap, value: exams, tiers: achievementTiers.exams, unit: '60+ ball bilan qabul qilingan test' },
-    { name: 'Coin', icon: Coins, value: game.wallet.earned, tiers: achievementTiers.coins, unit: 'yig‘ilgan Coin' },
-    { name: 'XP', icon: Zap, value: game.xp, tiers: achievementTiers.xp, unit: 'XP' },
-    { name: 'Streak', icon: Flame, value: game.longest, tiers: achievementTiers.streak, unit: 'eng uzun ketma-ketlik, kun' },
-  ];
-  const medals = ['Hali olinmagan', 'Bronza', 'Kumush', 'Oltin'];
+  const achievements=achievementProgress(game.achievements);
+  const achievementIcons={attendance:CalendarCheck,homework:ClipboardCheck,exams:GraduationCap,coins:Coins,xp:Zap,streak:Flame};
   const activityIcons = { attendance: CalendarCheck, lesson: BookOpen, homework: ClipboardCheck, practice: Flame };
 
   return <div className={styles.profile}>
@@ -67,8 +58,8 @@ export default async function StudentProfilePage() {
       <Link className={styles.secondary} href="#profil-tahriri"><PencilLine size={16} aria-hidden="true" /> Profilni tahrirlash</Link>
       <dl className={styles.stats}>
         <div><dt>Level</dt><dd>{game.level}</dd></div>
-        <div><dt>Coin</dt><dd>{game.wallet.balance.toLocaleString('uz-Latn-UZ')}</dd></div>
-        <div><dt>XP</dt><dd>{game.xp.toLocaleString('uz-Latn-UZ')}</dd></div>
+        <div><dt>Coin</dt><dd data-profile-coin={game.wallet.balance}>{game.wallet.balance.toLocaleString('uz-Latn-UZ')}</dd></div>
+        <div><dt>XP</dt><dd data-profile-xp={game.xp}>{game.xp.toLocaleString('uz-Latn-UZ')}</dd></div>
         <div><dt>Davomat</dt><dd>{attendance === null ? '—' : `${attendance}%`}</dd></div>
       </dl>
     </section>
@@ -98,11 +89,10 @@ export default async function StudentProfilePage() {
 
     <section id="achievements" className={`${base.card} ${styles.panel}`} aria-labelledby="achievements-title">
       <div className={styles.panelHead}><h2 id="achievements-title"><Medal size={20} aria-hidden="true" /> Yutuqlar</h2></div>
-      <div className={styles.achievements}>{achievements.map(({ name: title, icon: Icon, value, tiers, unit }) => {
-        const tier = tiers.filter(target => value >= target).length;
-        const next = tiers[Math.min(tier, tiers.length - 1)];
+      <div className={styles.achievements}>{achievements.map(({key,name:title,value,tier,target:next,medal,unit}) => {
+        const Icon=achievementIcons[key];
         return <article key={title} className={styles.medalCard} data-tier={tier}>
-          <div><span className={styles.medal}><Icon size={21} aria-hidden="true" /></span><div><h3>{title}</h3><p>{medals[tier]}</p></div></div>
+          <div><span className={styles.medal}><Icon size={21} aria-hidden="true" /></span><div><h3>{title}</h3><p>{medal}</p></div></div>
           <progress value={Math.min(value, next)} max={next} aria-label={`${title} medali progressi`} />
           <p><strong>{value} / {next}</strong> · {unit}</p>
         </article>;
@@ -126,7 +116,8 @@ export default async function StudentProfilePage() {
         {certificates.length ? <ul className={styles.rows}>{certificates.map(item => {
           const url = certificateLink(item.verificationUrl);
           return <li key={item.id}><div><strong>{item.title}</strong><span>{dateLabel.format(item.issuedAt)}</span></div>
-            {url && <a className={base.textLink} href={url} target="_blank" rel="noopener noreferrer">Tekshirish</a>}
+            {item.courseId?<Link className={base.textLink} href={'/student/certificates/'+encodeURIComponent(item.id)}>Sertifikatni ochish</Link>:
+              url&&<a className={base.textLink} href={url} target="_blank" rel="noopener noreferrer">Tekshirish</a>}
           </li>;
         })}</ul> : <p className={styles.muted}>Hali sertifikat berilmagan.</p>}
       </section>

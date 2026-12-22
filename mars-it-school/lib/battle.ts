@@ -125,7 +125,7 @@ async function makeOrJoin(studentId: string, input: Extract<BattleAction, { acti
         kind: bot ? 'bot' : input.action === 'search' ? 'queue' : 'private',
         status: bot ? 'RUNNING' : 'WAITING',
         startsAt: bot ? new Date(Date.now() + battleTiming.countdown) : null,
-        questions: battleQuestions(input.category, input.difficulty),
+        questions: await battleQuestions(db,input.category,input.difficulty),
         players: { create: bot ? [{ studentId }, { studentId: null }] : [{ studentId }] },
       }, select: { id: true },
     });

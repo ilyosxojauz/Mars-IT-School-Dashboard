@@ -10,6 +10,7 @@ import { RecordAction } from './record-editor';
 import { AssignBranchForm } from './admin-rewards';
 import { AdminCurriculum } from './admin-curriculum';
 import { AttendanceRoster,attendanceHref } from './admin-attendance';
+import { trackingHref } from './education-tracking';
 import styles from './admin.module.css';
 import education from './education.module.css';
 
@@ -25,7 +26,8 @@ async function GroupHomework({groupId,selected}:{groupId:string;selected?:string
     id:true,title:true,kind:true,dueDate:true,instructions:true,lesson:{select:{id:true,title:true}},
     _count:{select:{submissions:true}},
   }});
-  return <section className="panel" id="group-homework"><div className="panel-header"><h2>Topshiriqlar</h2></div>
+  return <section className="panel" id="group-homework"><div className="panel-header"><h2>Topshiriqlar</h2>
+    <Link className="secondary-button" href={trackingHref('assignments',{group:groupId})}>Guruh topshiriqlari</Link></div>
     {records.length?<div className={education.curriculum}>{records.map(item=><details key={item.id} id={'homework-'+item.id}
       open={selected===item.id||undefined} className={education.target}>
       <summary>{item.title} <span className={education.sub}>· {homeworkKindLabels[item.kind]} · {item._count.submissions} ta topshirilgan</span></summary>
@@ -34,6 +36,7 @@ async function GroupHomework({groupId,selected}:{groupId:string;selected?:string
           {item.lesson&&<div><dt>Dars</dt><dd><Link className={styles.tableLink}
             href={groupLink(groupId,{tab:'curriculum',item:item.lesson.id})+'#lesson-'+item.lesson.id}>{item.lesson.title}</Link></dd></div>}</dl>
         <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{item.instructions}</p>
+        <Link className={styles.tableLink} href={trackingHref('assignments',{item:item.id})}>Topshiriq tafsiloti</Link>
       </div>
     </details>)}</div>:<p className="empty">Guruhda topshiriqlar yo‘q.</p>}
   </section>;
@@ -136,6 +139,14 @@ export async function AdminCourseProfile({id,query}:{id:string;query:EducationQu
       <div><dt>Oylik narx</dt><dd>{uzMoney(BigInt(row.monthlyPrice))}</dd></div>
       <div><dt>Guruhlar</dt><dd>{course.groupRecords.length}</dd></div>
     </dl>{course.description&&<p style={{marginTop:12,whiteSpace:'pre-wrap'}}>{course.description}</p>}</div></section>
+    <nav className={education.links} aria-label="Kurs yozuvlari">
+      <Link className="secondary-button" href={trackingHref('assignments',{course:id})}>Topshiriqlar, testlar va loyihalar</Link>
+      <Link className="secondary-button" href={trackingHref('submissions',{course:id})}>Topshirilgan ishlar</Link>
+      <Link className="secondary-button" href={trackingHref('materials',{course:id})}>O‘quv materiallari</Link>
+      <Link className="secondary-button" href={'/certificates?'+new URLSearchParams({course:id})}>Sertifikatlar</Link>
+      <Link className="secondary-button" href={'/payments?'+new URLSearchParams({view:'prices',course:id})}>Kurs narxi</Link>
+      {selected&&<Link className="secondary-button" href="#curriculum-admin">O‘quv rejasi</Link>}
+    </nav>
     <section className="panel"><div className="panel-header"><h2><Users size={16}/> Guruhlar va o‘quv dasturi</h2></div>
       {course.groupRecords.length?<div className="table-scroll"><table><thead><tr><th>Guruh</th><th>Filial</th><th>Ustoz</th><th>Jadval</th><th>O‘quv dasturi</th></tr></thead><tbody>
         {course.groupRecords.map(group=><tr key={group.id}>

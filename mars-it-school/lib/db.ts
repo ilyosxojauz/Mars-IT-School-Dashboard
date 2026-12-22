@@ -18,7 +18,7 @@ export function getPrisma() {
   if (cached?.session && cached.user && cached.lessonCoin && cached.homeworkSubmission && cached.studentLessonProgress && cached.courseBlock && cached.homeworkAttempt && cached.dailyPracticeDay && cached.studentProfile && cached.typingRun && cached.battleRoom && cached.playRun && cached.algoSolve && cached.branch && cached.hackContest && cached.directMessage && cached.notification) return cached;
 
   const client=new PrismaClient({adapter:new PrismaPg({connectionString})});
-  if (!client.session || !client.user) throw new Error('Prisma Client is out of date. Run prisma generate and restart Next.js.');
+  if (!client.session || !client.user || !client.gameContent) throw new Error('Prisma Client is out of date. Run prisma generate and restart Next.js.');
   globalDb.marsPrisma=client;
   return client;
 }

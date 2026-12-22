@@ -16,7 +16,7 @@ const questionTime = 12_000;
 const revealTime = 2_000;
 export const quizRoundMs = questionTime+revealTime;
 
-function timeline(quiz: { startsAt:Date|null; closedAt:Date|null }, count:number, now:number) {
+export function quizTimeline(quiz: { startsAt:Date|null; closedAt:Date|null }, count:number, now:number) {
   const start = quiz.startsAt?.getTime();
   if (quiz.closedAt) return { phase:'finished' as const, round:null, endsAt:null };
   if (start===undefined) return {phase:'waiting' as const, round:null, endsAt:null};
@@ -33,18 +33,18 @@ function timeline(quiz: { startsAt:Date|null; closedAt:Date|null }, count:number
 const include = { seats: { include: { student: { select: { firstName:true,lastName:true } } } } } as const;
 const getQuiz = (db:Tx,id:string) => db.playQuiz.findUnique({where:{id},include});
 type Quiz = NonNullable<Awaited<ReturnType<typeof getQuiz>>>;
-const scoreOf = (answers:Prisma.JsonValue) => (answers as unknown as Answer[]).reduce((total, answer)=>total+answer.score,0);
+export const quizScore = (answers:Prisma.JsonValue) => (answers as unknown as Answer[]).reduce((total, answer)=>total+answer.score,0);
 function present(quiz:Quiz,member:QuizMember, now:number) {
   const questions=quiz.questions as unknown as QuizQuestion[];
-  const time=timeline(quiz,questions.length,now);
+  const time=quizTimeline(quiz,questions.length,now);
   const question=time.round===null?null:questions[time.round];
   const mine='studentId' in member?quiz.seats.find(seat=>seat.studentId===member.studentId):undefined;
   const answer=(mine?.answers as unknown as Answer[]|undefined)?.find(item=>item.round===time.round);
   const ranked = time.phase==='finished'||time.phase==='reveal';
   return { id:quiz.id,title:quiz.title,code:quiz.code,...time,serverNow:now,total:questions.length,
     question:question?{prompt:question.prompt, options:question.options, correct:time.phase==='reveal'?question.correct:null}:null,
-    ownChoice:answer?.choice??null, ownScore:ranked&&mine?scoreOf(mine.answers):null,
-    scoreboard:quiz.seats.map(seat=>({name:seat.student.firstName+' '+seat.student.lastName,score:ranked?scoreOf(seat.answers):null,
+    ownChoice:answer?.choice??null, ownScore:ranked&&mine?quizScore(mine.answers):null,
+    scoreboard:quiz.seats.map(seat=>({name:seat.student.firstName+' '+seat.student.lastName,score:ranked?quizScore(seat.answers):null,
       me:seat.studentId===mine?.studentId})).sort((a,b)=>(b.score??0)-(a.score??0)||a.name.localeCompare(b.name)),
   };
 }
@@ -64,8 +64,8 @@ async function getRecord(db:Tx,studentId:string,now:number) {
   const seats=await db.playQuizSeat.findMany({where:{studentId},select:{answers:true,
     quiz:{select:{startsAt:true,closedAt:true,questions:true}}}});
   return seats.reduce<number|null>((best,{answers,quiz})=>{
-    const finished=timeline(quiz,(quiz.questions as unknown as QuizQuestion[]).length,now).phase==='finished';
-    return finished&&(answers as unknown as Answer[]).length?Math.max(best??0,scoreOf(answers)):best;
+    const finished=quizTimeline(quiz,(quiz.questions as unknown as QuizQuestion[]).length,now).phase==='finished';
+    return finished&&(answers as unknown as Answer[]).length?Math.max(best??0,quizScore(answers)):best;
   },null);
 }
 
@@ -108,7 +108,7 @@ export function mutateQuiz(member:QuizMember,input:QuizAction) {
     if(!quiz) throw new MutationError('Viktorina topilmadi.',404);
     const questions=quiz.questions as unknown as QuizQuestion[];
     const now=Date.now();
-    const time=timeline(quiz,questions.length,now);
+    const time=quizTimeline(quiz,questions.length,now);
     if(input.action==='start'||input.action==='close'){
       if(!('teacherId' in member)) throw new MutationError('Bu amal ustoz uchun.',403);
       await teacherGroup(db,member.teacherId,quiz.groupId);

@@ -31,7 +31,7 @@ export async function portfolio(studentId:string){
   const [manual,approved,hack]=await Promise.all([
     db.studentPortfolio.findMany({where:{studentId},orderBy:{createdAt:'desc'}}),
     db.homeworkSubmission.findMany({where:{enrollment:{studentId},homework:{kind:'PROJECT'},status:'ACCEPTED'},
-      select:{homework:{select:{id:true,title:true,group:{select:{name:true}}}},grade:true,reviewedAt:true,url:true},
+      select:{homework:{select:{id:true,title:true,group:{select:{name:true}}}},enrollmentId:true,grade:true,reviewedAt:true,url:true},
       orderBy:{reviewedAt:'desc'}}),
     db.hackEntry.findMany({where:{contest:{resultsAt:{not:null}},OR:[{studentId},{team:{members:{some:{studentId}}}}]},
       select:{id:true,title:true,summary:true,github:true,score:true,contest:{select:{title:true}}},orderBy:{submittedAt:'desc'}}),

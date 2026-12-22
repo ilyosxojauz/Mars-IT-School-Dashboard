@@ -1,9 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt,randomUUID } from 'node:crypto';
 import { getPrisma } from './db.ts';
 import { today } from './entities.ts';
 import { MutationError } from './mutations.ts';
 import { awardDailySlot } from './gamification.ts';
 import { createTypingPrompt } from './typing-content.ts';
+import { lockTypingDay, type TypingExercise } from './game-content.ts';
 import {
   botWpm, dailyTarget, emptyTyping, finiteModes, normalizeTypingConfig, stages, typeCharacter, typingMetrics,
   typingScope, type Difficulty, type TypingConfig, type TypingEvent, type TypingMode,
@@ -57,9 +58,25 @@ export async function startTypingRun(studentId: string, settings: TypingConfig) 
   });
   if (open >= 30) throw new MutationError('Juda ko‘p o‘yin boshlandi. Biroz kuting.', 429);
   const seed = config.mode === 'daily' ? date : randomUUID();
-  const prompt = createTypingPrompt(config, seed);
-  const startedAt = new Date(Date.now() + 3_000);
-  const run = await db.typingRun.create({
+  return db.$transaction(async tx=>{
+  if(config.mode==='daily')await lockTypingDay(tx,date);
+  const prior=config.mode==='daily'?await tx.typingRun.findFirst({where:{dailyDate:date},
+    orderBy:{startedAt:'asc'},select:{prompt:true}}):null;
+  const options=prior?[]:await tx.gameContent.findMany({where:{kind:'typing',AND:[
+    {data:{path:['enabled'],equals:true}},{data:{path:['mode'],equals:config.mode}},
+    ...(config.mode==='daily'?[{data:{path:['date'],equals:date}}]:[
+      {data:{path:['difficulty'],equals:config.difficulty}},
+      config.mode==='code'?{data:{path:['code'],equals:config.code}}:{data:{path:['language'],equals:config.language}},
+      ...(config.mode==='course'||config.mode==='stages'?[{data:{path:['step'],equals:config.mode==='course'?config.drill:config.stage}}]:[]),
+    ]),
+  ]},orderBy:{key:'asc'},select:{data:true}});
+  const exercise=options.length?options[randomInt(options.length)].data as TypingExercise:null;
+  const prompt=prior?.prompt??(exercise
+    ? finiteModes.includes(config.mode)?exercise.prompt:Array.from({length:Math.ceil(2000/(exercise.prompt.length+1))},
+      ()=>exercise.prompt).join(config.mode==='code'?'\n\n':' ')
+    :createTypingPrompt(config,seed));
+  const startedAt=new Date(Date.now()+3_000);
+  const run = await tx.typingRun.create({
     data: {
       studentId, mode: config.mode, scope: typingScope(config, date), prompt, startedAt, duration: config.duration,
       stage: config.mode === 'stages' ? config.stage : null,
@@ -69,6 +86,7 @@ export async function startTypingRun(studentId: string, settings: TypingConfig) 
     select: { id: true },
   });
   return { id: run.id, config, prompt, startsAt: startedAt.valueOf(), serverNow: Date.now() };
+  });
 }
 
 export async function finishTypingRun(studentId: string, id: string, events: readonly TypingEvent[]) {

@@ -12,47 +12,59 @@ export async function lockWallet(db: Prisma.TransactionClient, studentId: string
   if (!student) throw new MutationError('O‘quvchi topilmadi.', 404);
 }
 
-type CoinEntry = { id: string; date: string; reason: string; group: string | null; amount: number };
+export type RewardEntry = {
+  id:string;date:string;reason:string;group:string|null;amount:number;
+  source:string;sourceId:string;groupId:string|null;enrollmentId:string|null;slot:number|null;
+};
+
+export function rewardDay(timestamp:Prisma.Sql){
+  return Prisma.sql`((${timestamp} AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')::date::text`;
+}
 
 export function coinEarnings(studentId?: string) {
   const scope = (column: Prisma.Sql) => studentId ? Prisma.sql`AND ${column} = ${studentId}` : Prisma.empty;
   return Prisma.sql`
     SELECT e."studentId", 'lesson:' || c."enrollmentId" || ':' || c."date" AS id, c."date" AS date,
-      'Ustoz bergan Coin' AS reason, g."name" AS "group", c."amount" AS amount
+      'Ustoz bergan Coin' AS reason, g."name" AS "group", c."amount" AS amount,
+      'teacher' AS source,e.id AS "sourceId",g.id AS "groupId",e.id AS "enrollmentId",NULL::int AS slot
     FROM "LessonCoin" c JOIN "Enrollment" e ON e."id" = c."enrollmentId"
       JOIN "Group" g ON g."id" = e."groupId"
     WHERE c."amount" > 0 ${scope(Prisma.sql`e."studentId"`)}
     UNION ALL
     SELECT e."studentId", 'homework:' || s."homeworkId" || ':' || s."enrollmentId",
-      ((s."reviewedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')::date::text,
-      'Topshiriq: ' || h."title", g."name", s."coins"
+      ${rewardDay(Prisma.sql`s."reviewedAt"`)}, 'Topshiriq: ' || h."title", g."name", s."coins",
+      'homework',h.id,g.id,e.id,NULL::int
     FROM "HomeworkSubmission" s JOIN "Enrollment" e ON e."id" = s."enrollmentId"
       JOIN "Homework" h ON h."id" = s."homeworkId" JOIN "Group" g ON g."id" = s."groupId"
     WHERE s."status" = 'ACCEPTED' AND s."coins" > 0 AND s."reviewedAt" IS NOT NULL ${scope(Prisma.sql`e."studentId"`)}
     UNION ALL
-    SELECT d."studentId", 'daily:' || d."date" || ':' || slot, d."date", 'Kunlik mashq #' || (slot + 1), NULL, ${dailyRules.taskCoin}::int
+    SELECT d."studentId", 'daily:' || d."date" || ':' || slot, d."date", 'Kunlik mashq #' || (slot + 1), NULL, ${dailyRules.taskCoin}::int,
+      'daily',d.date,NULL,NULL,slot
     FROM "DailyPracticeDay" d CROSS JOIN LATERAL unnest(d."completed") AS slot WHERE true ${scope(Prisma.sql`d."studentId"`)}
     UNION ALL
-    SELECT d."studentId", 'all:' || d."date", d."date", 'Uchta kunlik mashq bonusi', NULL, ${dailyRules.allBonus}::int
+    SELECT d."studentId", 'all:' || d."date", d."date", 'Uchta kunlik mashq bonusi', NULL, ${dailyRules.allBonus}::int,
+      'daily',d.date,NULL,NULL,NULL::int
     FROM "DailyPracticeDay" d WHERE cardinality(d."completed") = ${dailyRules.taskCount} ${scope(Prisma.sql`d."studentId"`)}
     UNION ALL
-    SELECT d."studentId", 'streak:' || d."date", d."date", 'Ketma-ket kunlar bonusi', NULL, d."streakBonus"
+    SELECT d."studentId", 'streak:' || d."date", d."date", 'Ketma-ket kunlar bonusi', NULL, d."streakBonus",
+      'streak',d.date,NULL,NULL,NULL::int
     FROM "DailyPracticeDay" d WHERE d."streakBonus" > 0 ${scope(Prisma.sql`d."studentId"`)}
   `;
 }
 
 function walletEntries(studentId: string) {
   return Prisma.sql`
-    SELECT id,date,reason,"group",amount,'earned' AS kind FROM (${coinEarnings(studentId)}) earned
+    SELECT id,date,reason,"group",amount,source,"sourceId","groupId","enrollmentId",slot,'earned' AS kind
+      FROM (${coinEarnings(studentId)}) earned
     UNION ALL
     SELECT 'purchase:' || id,
-      (("purchasedAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')::date::text,
-      'Xarid: ' || "productName", NULL, -amount, 'purchase'
+      ${rewardDay(Prisma.sql`"purchasedAt"`)}, 'Xarid: ' || "productName", NULL, -amount,
+      'purchase',id,NULL,NULL,NULL::int,'purchase'
     FROM "CoinPurchase" WHERE "studentId" = ${studentId}
     UNION ALL
     SELECT 'refund:' || id,
-      (("cancelledAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Tashkent')::date::text,
-      'Qaytarildi: ' || "productName", NULL, amount, 'refund'
+      ${rewardDay(Prisma.sql`"cancelledAt"`)}, 'Qaytarildi: ' || "productName", NULL, amount,
+      'refund',id,NULL,NULL,NULL::int,'refund'
     FROM "CoinPurchase" WHERE "studentId" = ${studentId} AND "cancelledAt" IS NOT NULL
   `;
 }
@@ -68,21 +80,72 @@ export async function walletTotals(db: Prisma.TransactionClient, studentId: stri
 }
 
 export function getCoinHistory(studentId: string, start: string, end: string) {
-  return getPrisma().$queryRaw<CoinEntry[]>`
-    SELECT id, date, reason, "group", amount FROM (${walletEntries(studentId)}) entries
+  return getPrisma().$queryRaw<RewardEntry[]>`
+    SELECT id,date,reason,"group",amount,source,"sourceId","groupId","enrollmentId",slot FROM (${walletEntries(studentId)}) entries
     WHERE date >= ${start} AND date < ${end} ORDER BY date DESC, id ASC
+  `;
+}
+
+export function xpEntries(date:string,studentId?:string) {
+  const scope=(column:Prisma.Sql)=>studentId?Prisma.sql`AND ${column}=${studentId}`:Prisma.empty;
+  return Prisma.sql`
+    SELECT e."studentId",'attendance:'||a.id AS id,a.date,'Darsda qatnashdi' AS reason,g.name AS "group",
+      ${xpRules.attendance}::int AS amount,'attendance' AS source,a.id AS "sourceId",g.id AS "groupId",
+      e.id AS "enrollmentId",NULL::int AS slot,NULL::text AS badge
+    FROM "Attendance" a JOIN "Enrollment" e ON e.id=a."enrollmentId" JOIN "Group" g ON g.id=e."groupId"
+    WHERE a.date<=${date} AND a.status IN ('PRESENT','LATE') ${scope(Prisma.sql`e."studentId"`)}
+    UNION ALL
+    SELECT e."studentId",'lesson:'||l.id||':'||e.id,${rewardDay(Prisma.sql`p."completedAt"`)},
+      'Dars yakunlandi: '||l.title,g.name,${xpRules.lesson}::int,'lesson',l.id,g.id,e.id,NULL::int,NULL::text
+    FROM "StudentLessonProgress" p JOIN "Enrollment" e ON e.id=p."enrollmentId"
+    JOIN "Lesson" l ON l.id=p."lessonId" JOIN "Group" g ON g.id=e."groupId"
+    WHERE p."completedAt" IS NOT NULL ${scope(Prisma.sql`e."studentId"`)}
+    UNION ALL
+    SELECT e."studentId",'homework:'||h.id||':'||e.id,${rewardDay(Prisma.sql`coalesce(s."reviewedAt",s."submittedAt")`)},
+      'Topshiriq qabul qilindi: '||h.title,g.name,${xpRules.homework}::int,'homework',h.id,g.id,e.id,NULL::int,
+      CASE WHEN h.kind='HOMEWORK' THEN 'homework' WHEN h.kind='TEST' AND s.grade>=60 THEN 'exams' END
+    FROM "HomeworkSubmission" s JOIN "Enrollment" e ON e.id=s."enrollmentId"
+    JOIN "Homework" h ON h.id=s."homeworkId" JOIN "Group" g ON g.id=s."groupId"
+    WHERE s.status='ACCEPTED' ${scope(Prisma.sql`e."studentId"`)}
+    UNION ALL
+    SELECT d."studentId",'daily:'||d.date||':'||slot,d.date,'Kunlik mashq #'||(slot+1),NULL,${xpRules.practice}::int,
+      'daily',d.date,NULL,NULL,slot,NULL::text
+    FROM "DailyPracticeDay" d CROSS JOIN LATERAL unnest(d.completed) AS slot
+    WHERE d.date<=${date} ${scope(Prisma.sql`d."studentId"`)}
+    UNION ALL
+    SELECT p."studentId",'battle:'||p.id,${rewardDay(Prisma.sql`coalesce(r."finishedAt",p."joinedAt")`)},
+      'Battle: '||r.category,NULL,p.xp,'battle',r.id,NULL,NULL,NULL::int,NULL::text
+    FROM "BattlePlayer" p JOIN "BattleRoom" r ON r.id=p."roomId"
+    WHERE r.status='FINISHED' AND p."studentId" IS NOT NULL AND p.xp<>0 ${scope(Prisma.sql`p."studentId"`)}
+    UNION ALL
+    SELECT a."studentId",'algo:'||a."problemId",${rewardDay(Prisma.sql`a."solvedAt"`)},'Algo masalasi: '||a."problemId",NULL,
+      a.xp,'algo',a."problemId",NULL,NULL,NULL::int,NULL::text
+    FROM "AlgoSolve" a WHERE a.xp<>0 ${scope(Prisma.sql`a."studentId"`)}
+  `;
+}
+export function getXpHistory(studentId:string,start:string,end:string){
+  return getPrisma().$queryRaw<RewardEntry[]>`
+    SELECT id,date,reason,"group",amount,source,"sourceId","groupId","enrollmentId",slot
+    FROM (${xpEntries(today(),studentId)}) xp
+    WHERE date>=${start} AND date<${end} ORDER BY date DESC,id ASC
   `;
 }
 
 export async function getGamificationOverview(studentId: string) {
   const date = today();
   const yesterday = shiftDay(date, -1);
-  const enrollment = { studentId };
   return getPrisma().$transaction(async db => {
     const wallet = await walletTotals(db, studentId);
-    const lessons = await db.studentLessonProgress.count({ where: { enrollment, completedAt: { not: null } } });
-    const homework = await db.homeworkSubmission.count({ where: { enrollment, status: 'ACCEPTED' } });
-    const attendance = await db.attendance.count({ where: { enrollment, date: { lte: date }, status: { in: ['PRESENT', 'LATE'] } } });
+    const [earned]=await db.$queryRaw<{
+      xp:number;lessons:number;homework:number;attendance:number;battle:number;algo:number;tasks:number;exams:number;
+    }[]>`
+      SELECT coalesce(sum(amount),0)::int AS xp,
+        count(*) FILTER(WHERE source='lesson')::int AS lessons,count(*) FILTER(WHERE source='homework')::int AS homework,
+        count(*) FILTER(WHERE source='attendance')::int AS attendance,
+        coalesce(sum(amount) FILTER(WHERE source='battle'),0)::int AS battle,coalesce(sum(amount) FILTER(WHERE source='algo'),0)::int AS algo,
+        count(*) FILTER(WHERE badge='homework')::int AS tasks,count(*) FILTER(WHERE badge='exams')::int AS exams
+      FROM (${xpEntries(date,studentId)}) entries
+    `;
     const days = await db.dailyPracticeDay.findMany({ where: { studentId, date: { lte: date } },
       select: { date: true, completed: true, streak: true, streakBonus: true } });
     const student = await db.student.findUniqueOrThrow({
@@ -94,18 +157,15 @@ export async function getGamificationOverview(studentId: string) {
     const longest = days.reduce((max, day) => Math.max(max, day.streak), 0);
     const perfect = days.filter(day => day.completed.length === dailyRules.taskCount).length;
     const bestDay = days.reduce((max, day) => Math.max(max, day.completed.length), 0);
-    const battle = await db.battlePlayer.aggregate({ where: { studentId, room: { status: 'FINISHED' } }, _sum: { xp: true } });
-    const battleXp = battle._sum.xp ?? 0;
-    const algo = await db.algoSolve.aggregate({ where: { studentId }, _sum: { xp:true } });
-    const algoXp = algo._sum.xp ?? 0;
-    const xp = lessons * xpRules.lesson + homework * xpRules.homework + attendance * xpRules.attendance + practice * xpRules.practice + battleXp + algoXp;
+    const {xp,lessons,homework,attendance}=earned;
     const level = 1 + Math.floor(xp / xpRules.levelStep);
     return {
-      wallet, xp, battleXp, algoXp, level, remainingXp: level * xpRules.levelStep - xp, levelXp: xp % xpRules.levelStep,
+      wallet, xp, battleXp:earned.battle, algoXp:earned.algo, level, remainingXp: level * xpRules.levelStep - xp, levelXp: xp % xpRules.levelStep,
       lessons, homework, attendance, practice, longest, perfect, bestDay, streak,
       daily: { date, completed: daily?.completed ?? [], streakBonus: daily?.streakBonus ?? 0,
         questions: dailyQuestions(date), resetsAt: Date.parse(`${shiftDay(date, 1)}T00:00:00+05:00`) },
       avatarTone: student.avatarProduct?.tone,
+      achievements:{attendance,homework:earned.tasks,exams:earned.exams,coins:wallet.earned,xp,streak:longest},
     };
   }, { isolationLevel: 'RepeatableRead' });
 }

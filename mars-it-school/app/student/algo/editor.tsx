@@ -4,12 +4,11 @@ import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Check, Code2, Play, Send, Terminal } from 'lucide-react';
 import { starterCode, type Language } from '@/lib/algo-catalog';
-import type { findAlgoProblem } from '@/lib/algo-catalog';
+import type { Problem } from '@/lib/algo-catalog';
 import type { algoHistory, judgeAlgo } from '@/lib/algo';
 import styles from './algo.module.css';
 
 type History = Omit<Awaited<ReturnType<typeof algoHistory>>[number],'createdAt'> & {createdAt:string};
-type Problem = NonNullable<ReturnType<typeof findAlgoProblem>>;
 const languages:Record<Language,string>={python:'Python',javascript:'JavaScript'};
 const date=new Intl.DateTimeFormat('uz-Latn-UZ',{timeZone:'Asia/Tashkent',dateStyle:'short',timeStyle:'short'});
 const syntax=/(#[^\n]*|\/\/[^\n]*|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\b(?:def|function|return|const|let|var|if|else|elif|for|of|in|while|break|continue|pass|and|or|not|True|False|None|true|false|null)\b|\b\d+(?:\.\d+)?\b)/g;
@@ -20,8 +19,9 @@ function highlight(code:string,language:Language){
 
 export function AlgoEditor({problem,ready,history}: {problem:Problem;ready:boolean;history:History[]}) {
   const router=useRouter();
-  const first:Language=history[0]?.language==='python'||history[0]?.language==='javascript'?history[0].language:
-    problem.category==='javascript'?'javascript':'python';
+  const preferred=problem.category==='javascript'?'javascript':'python';
+  const last=history[0]?.language as Language;
+  const first=problem.languages.includes(last)?last:problem.languages.includes(preferred)?preferred:problem.languages[0];
   const [language,setLanguage]=useState<Language>(first);
   const [drafts,setDrafts]=useState(()=>Object.fromEntries((['python','javascript'] as const).map(lang=>
     [lang,history.find(row=>row.language===lang)?.source??starterCode(problem,lang)])));
@@ -48,7 +48,7 @@ export function AlgoEditor({problem,ready,history}: {problem:Problem;ready:boole
   return <div className={styles.editorStack}>
     <section className={styles.editorCard} aria-label="Code Editor">
       <div className={styles.editorTop}><strong><Code2 size={19} aria-hidden/> Code Editor</strong>
-        <select aria-label="Dasturlash tili" value={language} disabled={Boolean(busy)} onChange={event=>{setLanguage(event.target.value as Language);setResult(null);setError('');}}>{Object.entries(languages).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
+        <select aria-label="Dasturlash tili" value={language} disabled={Boolean(busy)} onChange={event=>{setLanguage(event.target.value as Language);setResult(null);setError('');}}>{problem.languages.map(id=><option key={id} value={id}>{languages[id]}</option>)}</select>
       </div>
       <div className={styles.codeArea}>
         <div className={styles.lines} ref={lines} aria-hidden>{code.split('\n').map((_,index)=><div key={index}>{index+1}</div>)}</div>
@@ -97,6 +97,7 @@ export function AlgoEditor({problem,ready,history}: {problem:Problem;ready:boole
         <li key={item.id}><span>{item.status==='Accepted'&&<Check size={16} aria-hidden/>}{item.status} · {item.passed}/{item.total}</span>
           <small>{date.format(new Date(item.createdAt))} · {languages[item.language as Language]}</small>
           <button type="button" disabled={Boolean(busy)} onClick={()=>{
+            if(!problem.languages.includes(item.language as Language))return;
             setLanguage(item.language as Language);setDrafts(current=>({...current,[item.language]:item.source}));setResult(null);setError('');
           }}>Kodni ochish</button></li>)}</ul>:<p>Hozircha Submit orqali topshirilgan yechimlar yo‘q.</p>}</div>}
     </section>

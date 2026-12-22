@@ -12,11 +12,11 @@ type Category = keyof typeof algoCategories;
 export type AlgoValue = number | string | boolean | null | AlgoValue[];
 export type Language = 'python' | 'javascript';
 type Example = { args: AlgoValue[]; expected: AlgoValue };
-type Problem = { id:string; category:Category; title:string; description:string; input:string; output:string;
-  params:string[]; level:'Boshlang‘ich'|'O‘rta'; xp:number; examples:Example[] };
+export type Problem = { id:string; category:Category; title:string; description:string; input:string; output:string;
+  params:string[]; level:'Boshlang‘ich'|'O‘rta'; xp:number; examples:Example[]; languages:Language[] };
 function test(expected:AlgoValue,...args:AlgoValue[]): Example { return {args,expected}; }
 
-export const algoProblems: Problem[] = [
+export const algoProblems: Omit<Problem,'languages'>[] = [
   {id:'sensor-count',category:'python',title:'Issiq sensorlar',description:'Issiqxonadagi harorat o‘lchovlari orasida chegaraga teng yoki undan katta qiymatlar sonini toping.',
     input:'values — −50 dan 100 gacha butun sonlar massivi (0–100 ta), limit — butun chegara.',output:'Shartga mos qiymatlar soni.',
     params:['values','limit'],level:'Boshlang‘ich',xp:15,examples:[test(3,[11,20,20,31],20),test(0,[],5)]},
@@ -62,7 +62,7 @@ export const algoProblems: Problem[] = [
 ];
 
 export function findAlgoProblem(id:string) {return algoProblems.find(item=>item.id===id);}
-export function starterCode(problem:Problem,language:Language) {
+export function starterCode(problem:Pick<Problem,'params'>,language:Language) {
   const args=problem.params.join(', ');
   return language==='python'?'def solve('+args+'):\n    # Yechimingizni yozing\n    return None\n':
     'function solve('+args+') {\n  // Yechimingizni yozing\n  return null;\n}\n';

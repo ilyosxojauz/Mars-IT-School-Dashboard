@@ -33,7 +33,10 @@ function LessonEditor({groupId,lesson,modules,selected}:{groupId:string;lesson:L
     <div><SaveForm endpoint={endpoint} action="lesson" context={{groupId,lessonId:lesson.id}}>
       <LessonFields modules={modules} lesson={lesson}/>
       <div><button className="primary-button">Darsni saqlash</button></div>
-    </SaveForm><Link className={styles.tableLink} href={attendanceHref(groupId,lesson.date)}>Bu dars davomati</Link></div>
+    </SaveForm><div className={education.links}>
+      <Link className={styles.tableLink} href={attendanceHref(groupId,lesson.date)}>Bu dars davomati</Link>
+      {lesson.notes.trim()&&<Link className={styles.tableLink} href={'/materials?item='+encodeURIComponent(lesson.id)}>Dars materiali</Link>}
+    </div></div>
   </details>;
 }
 
